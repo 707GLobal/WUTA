@@ -22,6 +22,7 @@ usage() {
     echo '  --build-only            Build perception packages without launching'
     echo '  --lightweight           Build C++ packages with one compiler job'
     echo '  --no-drivers            Use external camera/LiDAR drivers; start perception nodes'
+    echo '  --debug-red             Publish direct red-cone position from each raw LiDAR cloud'
     echo '  --debug-orange          Publish direct orange-cone position from each raw LiDAR cloud'
     echo '  --field-config PATH     Load field tuning YAML (default WUTA-FSD/ros2_ws/src/perception/config/field_tuning.yaml)'
     echo '  --model PATH            Override PT, ONNX, or engine weights (default yolov8sp2-int8.engine)'
@@ -35,7 +36,7 @@ usage() {
     echo '  detector_backend:=auto|cpp|python (auto uses C++ for LW-DETR; YOLO uses Python/TensorRT)'
     echo '  adapter_backend:=cpp|python (default cpp; python is the fallback)'
     echo '  fusion_backend:=cpp|python (default cpp; python is the fallback)'
-    echo '  publish_annotated_image:=true red_color:=3 (red -> ORANGE)'
+    echo '  publish_annotated_image:=true (model IDs: red=0 yellow=1 blue=2)'
     echo '  device:=cuda gpu_device_id:=0 (CPU requires explicit device:=cpu)'
 }
 BUILD_ONLY=0
@@ -88,6 +89,7 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 && "$2" == /* ]] || { echo '--image-view-topic requires an absolute ROS topic' >&2; exit 2; }
             IMAGE_VIEW_TOPIC="$2"; shift 2 ;;
         --no-drivers) set_launch_arg start_drivers:=false; shift ;;
+        --debug-red) set_launch_arg debug_red:=true; shift ;;
         --debug-orange) set_launch_arg debug_orange:=true; shift ;;
         --field-config) shift 2 ;;
         --model|--calibration|--rviz-config)
@@ -112,6 +114,10 @@ while [[ $# -gt 0 ]]; do
 done
 if [[ "${RVIZ_CONFIG_EXPLICIT}" == 0 ]]; then
     for arg in "${LAUNCH_ARGS[@]}"; do
+        if [[ "${arg}" == debug_red:=true ]]; then
+            LIVE_RVIZ_CONFIG="${FSD_WS}/src/perception/detection_fusion/config/hardware_debug_red.rviz"
+            break
+        fi
         if [[ "${arg}" == debug_orange:=true ]]; then
             LIVE_RVIZ_CONFIG="${FSD_WS}/src/perception/detection_fusion/config/hardware_debug_orange.rviz"
         fi
@@ -156,7 +162,7 @@ if [[ "${SKIP_BUILD}" == 0 ]]; then
         export CMAKE_BUILD_PARALLEL_LEVEL=1
     fi
     (cd "${FSD_WS}" && colcon build --symlink-install --parallel-workers 1 \
-        --packages-up-to detection_fusion --cmake-args "${HARDWARE_CMAKE_ARGS[@]}")
+        --packages-up-to detection_fusion camera_detection lidar_detection cone_map_builder boundary_detector mission_manager --cmake-args "${HARDWARE_CMAKE_ARGS[@]}")
 fi
 [[ "${BUILD_ONLY}" == 1 ]] && exit 0
 for setup in "${ZED_SETUP}" "${RSLIDAR_SETUP}" "${FSD_WS}/install/setup.bash"; do

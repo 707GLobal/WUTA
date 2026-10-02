@@ -24,7 +24,7 @@ def main():
     image = cv2.imread(str(args.image), cv2.IMREAD_COLOR)
     if image is None:
         raise RuntimeError(f'Cannot read {args.image}')
-    model = YoloModel(args.engine, red_color=3)
+    model = YoloModel(args.engine)
     timings, predictions = [], []
     for i in range(args.runs + 3):
         start = time.perf_counter()

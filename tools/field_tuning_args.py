@@ -7,7 +7,7 @@ import yaml
 
 
 ALLOWED = {
-    'confidence_threshold', 'red_color', 'model_input_width', 'model_input_height',
+    'confidence_threshold', 'model_input_width', 'model_input_height',
     'inference_threads', 'publish_annotated_image',
     'lidar_voxel_before_ground', 'lidar_voxel_leaf_size',
     'lidar_ransac_distance_threshold', 'lidar_ground_max_tilt_deg',
@@ -20,7 +20,7 @@ ALLOWED = {
     'fusion_min_color_probability', 'fusion_fuse_positions',
     'publish_unmatched_lidar', 'guided_voxel_size', 'guided_cluster_tolerance',
     'guided_depth_tolerance', 'guided_min_cluster_size', 'guided_max_cluster_size',
-    'guided_max_width', 'guided_min_height', 'guided_max_height', 'debug_orange',
+    'guided_max_width', 'guided_min_height', 'guided_max_height', 'debug_red', 'debug_orange',
     'debug_sync_slop_sec', 'debug_pixel_margin',
 }
 

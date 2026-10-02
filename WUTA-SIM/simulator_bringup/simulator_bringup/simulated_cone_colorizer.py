@@ -86,7 +86,7 @@ def _load_truth_cones(track_file: Path) -> list[TruthCone]:
         ("yellow_cones", Cone.COLOR_YELLOW),
         ("yellow_low_cones", Cone.COLOR_YELLOW),
         ("yellow_high_cones", Cone.COLOR_YELLOW),
-        ("red_cones", Cone.COLOR_YELLOW),
+        ("red_cones", Cone.COLOR_RED),
         ("orange_cones", Cone.COLOR_ORANGE),
         ("unknown_cones", Cone.COLOR_UNKNOWN),
     )

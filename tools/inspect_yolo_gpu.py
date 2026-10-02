@@ -57,7 +57,7 @@ def main():
     if min(args.input_width, args.input_height) < 0 or ((args.input_width == 0) != (args.input_height == 0)):
         raise ValueError('--input-width and --input-height must both be zero or positive')
     input_size = (args.input_height, args.input_width) if args.input_height else None
-    model = YoloModel(args.model, red_color=3, device=args.device,
+    model = YoloModel(args.model, device=args.device,
                       profile_prefix=output_path.parent / ('ort_' + args.device),
                       input_size=input_size)
     model.predict(image)  # Warm up CUDA kernels and allocations.

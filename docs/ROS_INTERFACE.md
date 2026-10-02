@@ -24,7 +24,7 @@
 | `/perception/lidar/cones` | `wuta_msgs/msg/ConeArray` | 默认 lidar_detection；模拟颜色模式为 simulated_cone_colorizer | cone_map_builder | 随点云；独立后融合模式改订阅 `/perception/fused/cones`；depth 10 |
 | `/perception/lidar/cones_viz` | `visualization_msgs/msg/MarkerArray` | lidar_detection | RViz | 有订阅者时；转换到 `map` 后发布；使用采样时间；depth 10 |
 | `/mapping/cone_map` | `wuta_msgs/msg/ConeMap` | 默认 `cone_map_builder`；`use_track_truth_map=true` 时 `track_truth_map_publisher` | boundary_detector、mission_manager | 5 Hz；builder 为 Reliable + Volatile、depth 10，真值快捷模式为 Reliable + Transient Local、depth 1；两种模式互斥 |
-| `/mapping/cone_map_viz` | `visualization_msgs/msg/MarkerArray` | 默认 cone_map_builder；`use_track_truth_map=true` 时 track_truth_map_publisher | RViz | 5 Hz；builder 为 Reliable + Volatile、depth 10，真值快捷模式为 Reliable + Transient Local、depth 1；按算法输入渲染蓝/黄/橙锥桶 |
+| `/mapping/cone_map_viz` | `visualization_msgs/msg/MarkerArray` | 默认 cone_map_builder；`use_track_truth_map=true` 时 track_truth_map_publisher | RViz | 5 Hz；builder 为 Reliable + Volatile、depth 10，真值快捷模式为 Reliable + Transient Local、depth 1；按算法输入渲染红/黄/蓝/橙锥桶，未知为灰白 |
 | `/planning/centerline` | `autoware_msgs/msg/Lane` | boundary_detector | path_generator | EXPLORE 为局部中心线；闭环验收后为冻结的有序全局中心线；depth 10 |
 | `/planning/centerline_viz` | `visualization_msgs/msg/MarkerArray` | boundary_detector | RViz | 有订阅者时；depth 10 |
 | `/planning/global_centerline_ready` | `std_msgs/msg/Bool` | boundary_detector | mission_manager、path_generator | 全局中心线验收结果；Reliable + Transient Local |
@@ -65,7 +65,7 @@ KISS-ICP 在 `publish_debug_clouds=true` 时还会发布相对名称 `kiss/frame
 ```text
 wuta_msgs/msg/Cone
   geometry_msgs/Point position
-  uint8 color  # UNKNOWN=0, BLUE=1, YELLOW=2, ORANGE=3
+  uint8 color  # RED=0, YELLOW=1, BLUE=2, ORANGE=3, UNKNOWN=4；缺省为 4
   float32 confidence
 
 wuta_msgs/msg/ConeArray
@@ -74,8 +74,25 @@ wuta_msgs/msg/ConeArray
 
 wuta_msgs/msg/ConeMap
   std_msgs/Header header  # map
-  Cone[] blue_cones, yellow_cones, orange_cones, unknown_cones
+  Cone[] red_cones       # 左边界
+  Cone[] blue_cones      # 右边界
+  Cone[] yellow_cones    # 独立黄色标记
+  Cone[] orange_cones    # 独立橙色标记
+  Cone[] unknown_cones
   bool is_closed
+
+wuta_msgs/msg/CameraConeDetection
+  uint32 detection_id
+  float64[4] bbox_xyxy  # 校正左目原图像素 [xmin, ymin, xmax, ymax]
+  float32[5] color_probabilities  # [RED, YELLOW, BLUE, ORANGE, UNKNOWN]
+  float32 confidence
+  bool position_valid
+  geometry_msgs/Point position  # 左目光学帧，米
+  float64[9] position_covariance  # 行优先 3x3
+
+wuta_msgs/msg/CameraConeDetectionArray
+  std_msgs/Header header  # 曝光时间、校正左目光学帧
+  CameraConeDetection[] detections
 
 wuta_msgs/msg/MissionState
   Header header; uint8 state; uint8 mission_mode; uint8 localization_mode
@@ -150,10 +167,10 @@ KISS-ICP 的 `lidar_odom_frame=odom`、`base_frame=base_link`，且
 | simulated_cone_colorizer | `track_file`、`input_topic`、`output_topic`、`ground_truth_topic`（string）；`max_match_distance`、`max_pose_age_sec`、`lidar_offset_x/y`（double）；`pose_history_size`（int） | 仅原有模拟颜色模式启动；与检测级后融合路径互斥。实机改用 ZED/YOLO 后融合 |
 | lidar_detection_node | `detector_type`、topic 名、地面/体素/聚类/几何阈值（含 `ground_max_tilt_deg`）、`model_path` | `config/lidar_detection.yaml`；RANSAC 地面法向约束到雷达 Z 轴，避免室内墙面被当作地面 |
 | cone_map_builder | `merge_distance`、`consolidation_distance`、`min_hit_count`、`mapping_laps`、几何闭环阈值、`assign_colors`、`map_save_path`、`tf_lookup_timeout_sec`、`pending_detection_timeout_sec`、`max_pending_detections`、`localization_jump_threshold`、`localization_jump_cooldown_sec`、`use_latest_tf_fallback` | `config/cone_map_builder.yaml`；每帧以最近兼容轨迹关联，并记录同帧共视的真实近邻；定位跳变时清空待处理检测并暂停融合；在线去重只合并从未共视的轨迹，正式圈次闭图且保留几何兜底；默认只使用检测采样时刻 TF，缺失时排队重试 |
-| boundary_detector_node | 局部 lookahead/配对/Delaunay 参数；全局宽度、去重、几何邻域/切向一致性、最大段长/闭合距离、最小点数/覆盖率 | 只根据 ConeMap 与定位生成中心线；闭环后优先按颜色配对，失败时使用局部切向筛选横跨赛道锥桶对，再以同一质量门槛验收并冻结；不读取 YAML 中心线 |
+| boundary_detector_node | 局部 lookahead/配对/Delaunay 参数；全局宽度、去重、几何邻域/切向一致性、最大段长/闭合距离、最小点数/覆盖率 | 只根据 ConeMap 与定位生成中心线；红左/蓝右配对，黄锥和橙锥不参与；失败时从红/蓝/未知锥估计局部切向并筛选横跨赛道锥桶对，再以同一质量门槛验收并冻结；不读取 YAML 中心线 |
 | path_generator_node | Trackdrive 第一圈/第二圈/第三圈速度、曲率、全局前视段、短路径、可见距离、置信度与定位超时参数；其他赛项参数 | 第一圈 7 m/s 上限，RACE 两圈 9/10 m/s；冻结环线切片后取曲率、可见距离、路径/定位置信度的最低速度上限 |
 | controller_node | 车辆几何、Pure Pursuit lookahead/连续进度窗口、`skidpad_lookahead=3.0 m`、`trackdrive_dynamic_lookahead`、Trackdrive 3–5 m 曲率前视、目标丢失保持参数、起步稳定参数 `trackdrive_start_speed=3.0 m/s` / `trackdrive_start_speed_duration=4.0 s`、`control_rate_hz`、`max_steering_rate_deg_s`、Skidpad 完成位置/速度阈值 | `config/controller.yaml`；Skidpad 固定前视；Trackdrive 从前方 12 m 中心线估计曲率，在 3–5 m 间按变化率限制调整前视，且不随规划速度变化。首个有效前向目标出现后，Trackdrive 在配置时长内将速度目标固定为 3 m/s，以等待初始在线地图/中心线稳定；设时长为 0 可关闭。其后 Trackdrive 从前视点读取曲率速度，Skidpad/Acceleration 从单调路径进度读取速度；转向输出按速率限制抑制定位噪声引起的抖动 |
-| mission_manager | 地图质量、定位质量/超时、正式圈数、起终线距离/用时/宽度/航向、`use_ndt_race_localization` | 唯一发布 MissionState 和正式圈次；五项门槛通过后 RACE，第三圈后 FINISH |
+| mission_manager | `min_red_cones`、`min_blue_cones`（int，默认各 12）；地图质量、定位质量/超时、正式圈数、起终线距离/用时/宽度/航向、`use_ndt_race_localization` | 唯一发布 MissionState 和正式圈次；边界数量、平衡和平均置信度按红/蓝检查，五项门槛通过后 RACE，第三圈后 FINISH |
 | ekf_node | `odom0/odom1` 配置、INS pose 门限、过程噪声 | `localization_manager/config/ekf.yaml`；INS 提供绝对 pose、纵向速度和 yaw rate；可选 KISS sanitizer 只提供速度约束，KISS pose 永不融合 |
 | kiss_odom_sanitizer_node | 输入/输出/INS topic、INS 超时、硬速度/yaw rate 上限、INS 速度/yaw rate 差值门限 | 仅 `fuse_kiss_odometry=true`；从 KISS 增量推导 twist，拒绝非有限、异常时间间隔、过大增量及与 INS 不一致的样本 |
 | localization_manager | 无显式声明参数 | 默认定位集成；通过固定话题与 MissionState 选源；拒绝非有限输出，并在 FINISH/EMERGENCY 停止转发 |
@@ -166,7 +183,7 @@ KISS-ICP 的 `lidar_odom_frame=odom`、`base_frame=base_link`，且
 
 | Topic | Type | Publisher → Subscriber |
 | --- | --- | --- |
-| `/camera/yolo/cones` | `wuta_msgs/msg/CameraConeDetectionArray` | 实机 lwdetr_tensorrt_node（C++）或备用 yolov8_node（Python）→ stereo_detection_adapter_cpp（C++）或备用 stereo_detection_adapter（Python）；Reliable/Volatile depth 10 |
+| `/camera/yolo/cones` | `wuta_msgs/msg/CameraConeDetectionArray` | 默认 YOLO 为 yolov8_node（Python/TensorRT），选择 LW-DETR 时为 lwdetr_tensorrt_node（C++）→ stereo_detection_adapter_cpp（C++）或备用 stereo_detection_adapter（Python）；同号五项颜色概率，Reliable/Volatile depth 10 |
 | `/camera/yolo/image_annotated` | `sensor_msgs/msg/Image` | 相机检测节点 → rqt_image_view；原分辨率 bgr8，叠加框、颜色类别与置信度，保留对应曝光 stamp/frame；Best Effort/Volatile depth 5 |
 | `/perception/camera/yolo/status` | `std_msgs/msg/String` | 相机检测节点 → 调试工具；JSON 检测数、推理耗时、曝光 stamp_ns、device、backend 与 providers；Reliable/Volatile depth 10 |
 | `/camera/left/depth_registered` | `sensor_msgs/msg/Image` | 通用外部双目驱动 → 双目深度适配节点；ZED 实机覆盖为下表话题 |
@@ -175,6 +192,9 @@ KISS-ICP 的 `lidar_odom_frame=odom`、`base_frame=base_link`，且
 | `/perception/camera/camera_info` | `sensor_msgs/msg/CameraInfo` | stereo_detection_adapter_cpp、备用 Python 适配节点或 simulated_stereo_detections → 后融合节点 |
 | `/perception/fused/cones` | `wuta_msgs/msg/ConeArray` | detection_fusion_node_cpp（实机默认）或备用 detection_fusion_node（Python）→ cone_map_builder（订阅 remap） |
 | `/perception/fusion/status` | `std_msgs/msg/String` | 后融合节点 → 调试工具；每输出帧的 JSON 计数/回退原因 |
+| `/perception/debug/red_cones` | `wuta_msgs/msg/ConeArray` | `debug_red:=true` 时 C++ 融合节点发布 RED=0；优先原始点云局部聚类，失败时使用正常融合红锥；保留雷达帧与采样时间，Reliable/Volatile depth 10，不进入地图 |
+| `/perception/debug/red_status` | `std_msgs/msg/String` | `debug_red:=true` 时发布单帧 JSON，含 `red_candidates`、`red_cones`、`source`、时间、XYZ 与延迟；Reliable/Volatile depth 10 |
+| `/perception/debug/red_markers` | `visualization_msgs/msg/MarkerArray` | `debug_red:=true` 时发布；每帧 DELETEALL 后重绘当前红锥及 XYZ，0.25 s 自动过期；Reliable/Volatile depth 10 |
 | `/perception/debug/orange_cones` | `wuta_msgs/msg/ConeArray` | `debug_orange:=true` 时 C++ 融合节点发布；优先原始点云局部聚类，失败时使用正常融合橙锥；保留雷达帧与采样时间，Reliable/Volatile depth 10，不进入地图 |
 | `/perception/debug/orange_status` | `std_msgs/msg/String` | `debug_orange:=true` 时 C++ 融合节点发布；JSON 含 `source`、时间戳、相机时间差、橙锥数、局部聚类耗时、雷达/相机到输出及整体端到端毫秒数、XYZ；Reliable/Volatile depth 10 |
 | `/perception/debug/orange_markers` | `visualization_msgs/msg/MarkerArray` | `debug_orange:=true` 时 C++ 融合节点发布；每帧 DELETEALL 后重绘当前橙锥及 XYZ，0.25 s 自动过期；Reliable/Volatile depth 10 |
@@ -186,7 +206,10 @@ KISS-ICP 的 `lidar_odom_frame=odom`、`base_frame=base_link`，且
 融合参数完整默认值位于 `detection_fusion/config/fusion.yaml`，均为启动参数。
 实机统一可调参数由根目录启动脚本从
 [`perception/config/field_tuning.yaml`](../WUTA-FSD/ros2_ws/src/perception/config/field_tuning.yaml)
-读取；说明见同目录 README。`debug_orange:=true` 时不启动 cone_map_builder。
+读取；说明见同目录 README。`debug_red:=true` 或 `debug_orange:=true` 时不启动
+cone_map_builder；两者互斥并要求 `fusion_backend:=cpp`。
+红锥话题可用节点参数 `debug_red_topic`、`debug_red_status_topic`、`debug_red_marker_topic`
+覆盖，橙锥对应 `debug_orange_*`；这组话题参数不是实机 launch 的透传参数。
 新增 builder 参数 `allow_semantic_color_correction`（bool，默认 false）和
 `semantic_color_confirmation_hits`（int，默认 1）；独立融合入口覆盖为 true/3，关闭 assign_colors。
 新增启动参数 `use_detection_fusion`（bool，默认 false）。
@@ -217,10 +240,10 @@ YOLO 参数 `annotated_topic`（string，默认 `/camera/yolo/image_annotated`�
 以 ZED 相机位姿支持独立设备建图；接入车辆 INS/EKF 时需改回相应车辆位姿话题
 并禁用重复的 ZED 定位 TF 发布。
 `fusion_hardware.launch.py` 支持 `launch_rviz`、`rviz_config`、`start_drivers`、
-`model_path`、`calibration_path`、`red_color`、`image_topic`、`lidar_topic`、
+`model_path`、`calibration_path`、`image_topic`、`lidar_topic`、
 `depth_topic`、`info_topic`、`localization_pose_topic`、`confidence_threshold`、
 `inference_threads`、`model_input_width`、`model_input_height`、
-`fusion_wait_sec`、`publish_annotated_image`、
+`fusion_wait_sec`、`publish_annotated_image`、`debug_red`、`debug_orange`、
 `publish_unmatched_lidar`。实机默认关闭 `publish_unmatched_lidar`：只有与相机检测框
 一对一关联成功的雷达聚类才进入 `/perception/fused/cones` 和锥桶地图。
 实机默认启用 `guided_clustering`：对未匹配检测框使用同帧原始点云和有效注册深度
@@ -228,10 +251,34 @@ YOLO 参数 `annotated_topic`（string，默认 `/camera/yolo/image_annotated`�
 新增 `device`（cuda/cpu，默认 cuda）和 `gpu_device_id`（非负 int，默认 0）；
 PT 后端检查 PyTorch CUDA，ONNX 后端检查 CUDAExecutionProvider，TensorRT 后端检查
 CUDA 和 engine 固定输入；GPU 不可用时明确报错，不自动改为 CPU 推理。当前默认模型
-`yolov8sp2-int8.engine`，输入 1280x768，类别 red/yellow/blue 映射至 ORANGE/YELLOW/BLUE。
+`yolov8sp2-int8.engine`，输入 1280x768，类别 red/yellow/blue 使用原始编号 0/1/2，直接对应 RED/YELLOW/BLUE。
 实机 `fusion_wait_sec` 默认 0.10 秒，正常融合曝光匹配容差为 30 ms；
-橙锥调试旁路的相机窗口为 60 ms，
+红锥/橙锥调试旁路的相机窗口为 60 ms，
 位置融合保持关闭；增加等待不等于放宽硬件同步精度。
 `/perception/fusion/status` JSON 包含 `guided_clusters`、`published_cones` 和
 `unmatched_filtered` 等计数。实机颜色概率门限为 0.6，地图累计至少三次颜色支持且
 领先颜色占有效颜色票数至少 70% 才确认；蓝色图像框不等同于蓝色地图地标。
+
+### 锥桶颜色契约与兼容性（2026-10-02）
+
+已核验实机 `yolov8sp2-int8.engine` 与 `best-new.engine` 的元数据：
+模型类别为 `0:red, 1:yellow, 2:blue`。FSD 使用同一编号，橙色为 3、未知为 4，
+相机概率顺序为 `[RED, YELLOW, BLUE, ORANGE, UNKNOWN]`（长度 5）。
+`red_color` 参数已移除；模型类别顺序不同会报错，避免静默重映射。
+`Cone.color` 缺省为 UNKNOWN=4。`ConeMap` 新增 `red_cones`，建图/规划约定红左、蓝右；
+黄锥和橙锥保留独立类别，不参与边界配对；任务准入参数使用 `min_red_cones` 和 `min_blue_cones`。
+建图左右兜底只处理未知色，传感器 y>=0 为红色，y<0 为蓝色；融合模式仍关闭兜底。
+
+红锥调试与橙锥调试共享聚类逻辑但分别筛选 RED=0 / ORANGE=3，二者不能同时启用，
+任一调试模式都不启动 cone_map_builder。现有 orange 话题只表示实际橙锥，不再表示模型 red 类。
+当前模型没有 orange 类，橙色证据下标 3 为零；未知证据写入下标 4。
+外部发布器必须采用新结构，不能继续发布四项颜色概率或把 0 当成未知。
+
+这次改动改变了消息结构和旧颜色编号。部署需重新构建所有消息消费者及模拟 overlay，
+重启节点；旧 rosbag 和保存的整数颜色地图不能直接按新编号读取，应重录/重建或显式迁移。
+模拟器保持 YAML 物理颜色，不再把 `red_cones` 改成黄色。旧的蓝左/黄右赛道 YAML
+需按今年的红左/蓝右布局更新后再用于规划验收，不能仅根据旧编号解释为新颜色。
+
+完整颜色传递、旧整数编号迁移和仿真布局说明见 [锥桶颜色](CONE_COLORS.md)。
+构建及回归命令见 [开发指南](DEVELOPMENT.md#锥桶颜色回归验证)，升级步骤见
+[部署手册](DEPLOYMENT.md#锥桶颜色接口升级2026-10-02)。

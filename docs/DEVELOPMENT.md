@@ -1,5 +1,8 @@
 # WUTA 开发指南
 
+当前颜色接口为 RED=0、YELLOW=1、BLUE=2、ORANGE=3、UNKNOWN=4，赛道红左、蓝右。
+颜色语义与迁移要求见 [锥桶颜色](CONE_COLORS.md)；修改颜色接口后必须重新构建消息消费者。
+
 ## 1. 环境与工作区
 
 当前环境和脚本面向 Ubuntu 上的 ROS 2 Humble；Python 节点运行于 Python 3，C++ 节点由
@@ -171,18 +174,71 @@ INS 包位于 `WUTA-SIM/wuta-ins-simulator`，并已是 `simulator_bringup` 的�
 独立入口：`./start_fusion_simulator.sh --rviz`，可用 `--skip-build`、`--lightweight`。
 普通仿真、后融合仿真和实机融合在实际启动前共用进程清理逻辑；仅查看、仅构建和查看
 launch 参数时不会终止已有系统。
-新消息需先构建 wuta_msgs，再构建 camera_detection、detection_fusion、cone_map_builder 及 simulator_bringup。
+新消息需先构建 wuta_msgs，再构建相机、雷达检测、融合、建图、boundary_detector 和
+mission_manager，最后构建 simulator_bringup overlay；本次颜色接口的具体命令见下文。
 算法测试分别在 camera_detection 和 detection_fusion 包内运行 `PYTHONPATH=. python3 -m pytest test -q`。
 实机已提供 ZED 2i、M1、外参与 TensorRT engine，当前默认使用 YOLOv8s INT8；真实设备入口为
 `./start_simulator.sh --hardware --skip-build --rviz`。默认权重为
 `WUTA-FSD/ros2_ws/src/perception/camera_detection/models/yolov8sp2-int8.engine`，外参放在
 `WUTA-FSD/ros2_ws/src/perception/calibration/camera_lidar.yaml`，均不提交。
 实机新增框引导原始点云聚类，并默认过滤未匹配雷达目标。模拟检测仍不能用于评价模型
-性能。接口见 [LATE_FUSION.md](LATE_FUSION.md)，今日完成项、现场复测和未解决问题见
+性能。接口见 [LATE_FUSION.md](LATE_FUSION.md)，版本验证、历史现场复测和待验收项见
 [HARDWARE_FUSION.md](HARDWARE_FUSION.md)。
 
 当前实机默认使用 `yolov8sp2-int8.engine`；2026-09-25 的现场参数集中在
 [perception/config/field_tuning.yaml](../WUTA-FSD/ros2_ws/src/perception/config/field_tuning.yaml)。
 用 `./start_hardware_fusion.sh --field-config PATH` 选择配置，命令行 `name:=value`
-优先。橙锥只看当前帧时运行 `./start_hardware_fusion.sh --debug-orange --rviz`，
+优先。红锥只看当前帧时运行 `./start_hardware_fusion.sh --debug-red --rviz`；
+`--debug-orange` 仅检查真实橙色，两种模式不能同时启用且均停用累积建图。
 详细门限、话题与时延口径见 [配置说明](../WUTA-FSD/ros2_ws/src/perception/config/README.md)。
+
+## 锥桶颜色回归验证
+
+本次修改的最小 FSD 包集构建如下。从仓库根目录执行，显式使用 ROS 兼容的系统 Python：
+
+```bash
+export PATH=/usr/bin:$PATH
+source /opt/ros/humble/setup.bash
+cd WUTA-FSD/ros2_ws
+colcon build --symlink-install --parallel-workers 1 \
+  --packages-up-to camera_detection detection_fusion lidar_detection \
+    cone_map_builder boundary_detector mission_manager \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release \
+    -DPython3_EXECUTABLE=/usr/bin/python3 -DPYTHON_EXECUTABLE=/usr/bin/python3
+source install/setup.bash
+cd ../../WUTA-SIM
+colcon build --base-paths . --symlink-install --parallel-workers 1 \
+  --packages-up-to simulator_bringup
+```
+
+在新终端从仓库根目录运行解码、融合核心和仿真颜色测试。下列命令使用当前工控机的
+`.hardware_deps` 与 NumPy 环境；其他机器须先提供兼容的 NumPy/SciPy/OpenCV 依赖。
+
+```bash
+source /opt/ros/humble/setup.bash
+source WUTA-FSD/ros2_ws/install/setup.bash
+PYTHONPATH=.hardware_deps:WUTA-FSD/ros2_ws/src/perception/camera_detection:WUTA-FSD/ros2_ws/src/perception/detection_fusion:WUTA-SIM/simulator_bringup:$PYTHONPATH \
+  /usr/bin/python3 -m pytest \
+    WUTA-FSD/ros2_ws/src/perception/camera_detection/test \
+    WUTA-FSD/ros2_ws/src/perception/detection_fusion/test \
+    WUTA-SIM/simulator_bringup/test/test_simulated_cone_colorizer.py -q
+```
+
+实际 ROS 接口回归在另一新终端运行，使用隔离 domain；该测试启动本地节点、发布模拟
+消息和静态 TF，不连接实机驱动。若环境已有 `PYTHONPATH`，确保没有混入不兼容的
+`.hardware_deps` SciPy 或旧 install 空间。
+
+```bash
+source /opt/ros/humble/setup.bash
+cd WUTA-FSD/ros2_ws
+source install/setup.bash
+ROS_DOMAIN_ID=91 ROS_LOCALHOST_ONLY=1 PYTHONNOUSERSITE=1 \
+  ROS_LOG_DIR=/tmp/wuta_cone_color_ros \
+  /usr/bin/python3 -m pytest test/test_cone_colors_ros.py -q
+```
+
+2026-10-02 验证结果：FSD 8 个相关包、模拟 overlay 5 个包编译通过；
+34 项解码/融合核心/仿真颜色测试通过，12 项 ROS 接口测试通过。覆盖模型编号与缺省未知色、
+红色 0 在 C++/Python 融合中传递、红/蓝/黄/橙独立建图及颜色确认、未知色位置兜底、
+局部和闭环中心线方向、任务准入、独立红/橙调试。
+这组回归验证接口与算法语义，不代替新版本实机检测精度、外参、时基和多锥场景验收。

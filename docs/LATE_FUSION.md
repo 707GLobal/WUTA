@@ -1,11 +1,14 @@
 # 双目 YOLOv8 / LiDAR 后融合
 
+当前颜色接口为 RED=0、YELLOW=1、BLUE=2、ORANGE=3、UNKNOWN=4，赛道红左、蓝右。
+模型原始编号直接传递；颜色流程、旧数据与配置迁移见 [锥桶颜色](CONE_COLORS.md)。
+
 ## 入口与能力边界
 
 ```bash
 # 独立仿真入口；默认构建，使用 INS/EKF 定位，不使用真值地图快捷输入
 ./start_fusion_simulator.sh --rviz
-./start_fusion_simulator.sh --skip-build track_file:=track6 mission_mode:=trackdrive
+./start_fusion_simulator.sh --skip-build track_file:=/absolute/path/to/red_blue_track.yaml mission_mode:=trackdrive
 # 无 GUI 验证
 ./start_fusion_simulator.sh --skip-build launch_rviz:=false
 # 隔离定位误差的显式调试选项
@@ -17,6 +20,8 @@
 脚本实际启动前会停止上一套 WUTA 系统，避免与普通仿真同时运行。RViz 显示 `/hesai/pandar` 原始输入点云、
 `/mapping/cone_map_viz` 建图结果及中心线/状态；不拿 Loaded Track Cones 冒充融合地图。
 这里的点云由 LiDAR 模拟器逐帧产生，不是实物雷达采集数据。
+颜色和规划验收需使用红左/蓝右 YAML；仓库旧蓝左/黄右布局不能直接作为本次验收赛道。
+默认启动命令只演示入口，不代表旧赛道已完成颜色迁移。
 
 `simulated_stereo_detections` 从 YAML 和真值位姿独立生成相机检测框、颜色、带噪双目位置；
 不读取 LiDAR 检测，也不直接发布 ConeMap。它是检测级模拟器，不执行 YOLO 或图像渲染。
@@ -48,9 +53,11 @@ ZED SDK 提供注册深度；硬件同步和标定精度仍需验收。融合检
 ## 消息契约
 
 新增 `wuta_msgs/msg/CameraConeDetection`：`detection_id`、`bbox_xyxy[4]`、
-`color_probabilities[4]`、`confidence`、`position_valid`、`position`、
+`color_probabilities[5]`、`confidence`、`position_valid`、`position`、
 `position_covariance[9]`。数组 `CameraConeDetectionArray` 带曝光时间和左目光学帧。
-颜色顺序 UNKNOWN/BLUE/YELLOW/ORANGE，框为校正后原图像素，必须撤销 YOLO letterbox/缩放。
+颜色顺序 RED/YELLOW/BLUE/ORANGE/UNKNOWN，框为校正后原图像素，必须撤销 YOLO letterbox/缩放。
+当前模型三类分数直接写入下标 0/1/2，橙色下标 3 为零，剩余证据写入 UNKNOWN 下标 4。
+颜色不做 red→orange 映射，融合接受 RED=0；禁止用 `color > 0` 过滤语义颜色。
 双目位置单位米，协方差行优先、正定；位置参考为可见表面中心，不假定框中心等于底面中心。
 
 相机适配器在检测框中央 40% 区域取有效深度中位数，检验有效比例和深度分散程度，
@@ -62,7 +69,7 @@ ZED SDK 提供注册深度；硬件同步和标定精度仍需验收。融合检
 LiDAR 触发融合，以 scan 时间为输出时间，通过连续 odom 将其投影到相机曝光时刻。
 不使用最新 TF，不修改采样时间；真实雷达须先扫描去畸变，驱动时钟须统一。
 通用融合入口的相机最近帧容差由其配置决定；当前实机入口为 30 ms，
-LiDAR 等待相机/TF 最多 100 ms，队列 20 帧。橙锥调试旁路单独使用 60 ms
+LiDAR 等待相机/TF 最多 100 ms，队列 20 帧。红锥/橙锥调试旁路单独使用 60 ms
 相机窗口，不进入地图。等待上限和采样时间差容差是两个独立条件；
 实机参数见 [统一调参文件](../WUTA-FSD/ros2_ws/src/perception/config/field_tuning.yaml)。
 每个相机帧最多使用一次，重复/乱序 LiDAR 不增加地图命中，回放时间重置需重启节点。
@@ -77,11 +84,13 @@ LiDAR 等待相机/TF 最多 100 ms，队列 20 帧。橙锥调试旁路单独�
 完整协方差地图滤波尚未实现。`confidence` 保持 LiDAR 检出置信度，不冒充颜色概率。
 融合模式关闭 `assign_colors`，至少 3 次颜色支持、占比 >=70% 才输出语义颜色；
 几何关联不因单次颜色冲突新建重复地标，同帧共视去重保护仍在。
+地图独立发布 `red_cones`、`blue_cones`、`yellow_cones`、`orange_cones`、`unknown_cones`；
+局部及闭环边界配对使用红左/蓝右，黄锥、橙锥不参与。任务准入检查红/蓝数量及其质量。
 
 ## 真实设备入口
 
 ZED 2i/M1 独立实机感知使用 `./start_simulator.sh --hardware --skip-build --rviz`，
-真实点云为 `/rslidar_points`，默认 GPU PT 推理。部署路径与今日验收见
+真实点云为 `/rslidar_points`，默认 YOLOv8s-P2 TensorRT INT8 推理。部署路径与验收记录见
 [HARDWARE_FUSION.md](HARDWARE_FUSION.md)。以下通用入口仍供其他外部驱动适配：
 
 ```bash
@@ -121,13 +130,15 @@ depth_dropout_probability=0.05、color_error_probability=0.0。设置错误概�
 
 ## 手动验收步骤
 
-2026-09-15 已完成实机 ROS 接线、GPU YOLO、框引导原始点云聚类和 RViz 联调。
-当前现场结果及剩余问题记录在 [HARDWARE_FUSION.md](HARDWARE_FUSION.md)；其中单帧
-融合已观察到 BLUE 输出，但累计地图仍为 UNKNOWN，后续验收重点是时间关联吞吐和
-同一地图轨迹的三次颜色确认。以下步骤继续用于仿真回归和实机复测。
+2026-10-02 的自动回归已覆盖模型编号、融合着色、地图确认和红左/蓝右中心线，
+命令与结果见 [开发指南](DEVELOPMENT.md#锥桶颜色回归验证)。
+2026-09-15 的历史现场记录曾观察到单帧 BLUE、累计地图 UNKNOWN，记录与待验收项见
+[HARDWARE_FUSION.md](HARDWARE_FUSION.md)。新版本仍需实机复测时间关联与同轨迹确认，
+以下步骤用于仿真回归和现场验收。
 
-1. 运行 `./start_fusion_simulator.sh --rviz`，观察原始点云和 Fused Cone Map。
-   地图应逐步生成，蓝黄颜色需要至少三次支持；相机视野外 UNKNOWN 属正常退化。
+1. 运行 `./start_fusion_simulator.sh --rviz track_file:=/absolute/path/to/red_blue_track.yaml`，
+   观察原始点云和 Fused Cone Map；赛道须按行驶方向红左/蓝右。
+   地图应逐步生成，红蓝颜色需要至少三次支持；相机视野外 UNKNOWN 属正常退化。
 2. 在 source 两层 install 的终端中执行：
 
    ```bash
@@ -142,10 +153,12 @@ depth_dropout_probability=0.05、color_error_probability=0.0。设置错误概�
    ConeMap 应只有 cone_map_builder 发布，builder 订阅 fused/cones；
    fusion/status 的 matches/colored 在有可见锥筒时应非零，reason 不应持续为 TF 错误。
    融合消息的 frame_id/stamp 应与对应原始 LiDAR 检测一致；等待相机的耗时不改变采样时间。
+   红色融合目标应为 `color: 0`，蓝色为 2；地图确认后进入 `red_cones` / `blue_cones`，
+   UNKNOWN 为 4。黄锥/橙锥独立存储，中心线方向应与行驶方向一致。
 3. 结束该实例，再运行：
 
    ```bash
-   ./start_fusion_simulator.sh --skip-build simulate_camera:=false
+   ./start_fusion_simulator.sh --skip-build simulate_camera:=false track_file:=/absolute/path/to/red_blue_track.yaml
    ```
 
    无相机时应持续输出 UNKNOWN 的 LiDAR 观测，status 为 camera_timeout；

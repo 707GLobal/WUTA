@@ -1,5 +1,9 @@
 # WUTA 部署与运行手册
 
+当前赛道约定红左、蓝右；模型类别 0/1/2 直接对应 FSD 红/黄/蓝，另保留橙 3、未知 4。
+本次修改改变 ROS 消息结构，旧 install、旧参数文件和旧数据升级要求见
+[颜色接口升级](#锥桶颜色接口升级2026-10-02)及 [完整颜色说明](CONE_COLORS.md)。
+
 ## 1. 部署边界
 
 当前仓库可直接部署包含 INS、KISS-ICP 与 EKF 的软件仿真闭环。真实车辆部署需要额外提供
@@ -135,20 +139,45 @@ RViz Fixed Frame 设为 `map`。若 `Visible Cones` 报 transform 错误，检�
 ZED 2i/M1 实机：`./start_simulator.sh --hardware --skip-build --rviz`；首次构建使用
 `./start_hardware_fusion.sh --build-only --lightweight`。默认驱动 overlay 位于
 `/home/wuta/WUTA/zed/install/setup.bash` 和 `/home/wuta/WUTA/rslidar_sdk/install/setup.bash`，
-可用 `ZED_SETUP`、`RSLIDAR_SETUP` 覆盖。YOLO 需安装兼容 ROS Python 的 PyTorch CUDA
-和 ultralytics；PT 后端支持用 `YOLO_PYTHON_PACKAGES` 指定依赖目录。
+可用 `ZED_SETUP`、`RSLIDAR_SETUP` 覆盖。默认使用 `yolov8sp2-int8.engine`，需兼容
+ROS Python 的 TensorRT/CUDA 运行环境。显式选择 PT 权重或重新导出 engine 时需
+PyTorch CUDA 和 ultralytics；PT 后端支持用 `YOLO_PYTHON_PACKAGES` 指定依赖目录。
+缺少 engine 时会报错，不会自动切换 PT。
 RViz 显示真实 `/rslidar_points` 和地图，独立终端显示 YOLO 图像。
 三个脚本在实际启动前清理旧 WUTA launch；仅构建、查看参数或 `--view-only` 不清理。
 直接执行 `ros2 launch` 不包含脚本的启动前清理。
 
 实地参数由根目录启动脚本默认读取
 [总 YAML](../WUTA-FSD/ros2_ws/src/perception/config/field_tuning.yaml)；
-调试当前橙锥位置时使用 `./start_hardware_fusion.sh --debug-orange --rviz`。
-该模式不启动累积地图，RViz 只绘制当前锥桶并在下一帧清除旧位置。
+调试当前红锥位置时使用 `./start_hardware_fusion.sh --debug-red --rviz`；
+`--debug-orange` 仅用于真实橙色输入。两个模式互斥、要求 C++ 融合，均不启动累积地图，
+RViz 只绘制当前锥桶并在下一帧清除旧位置。恢复建图时将两个调试开关设回 false。
 完整用法与 2026-09-25 时延实测见
 [配置说明](../WUTA-FSD/ros2_ws/src/perception/config/README.md)。
 
 通用外部输入适配入口仍为 `ros2 launch detection_fusion fusion_mapping.launch.py`。
-实机位置融合保持关闭，完成位置参考/外参/误差模型验收后再开启。当前单帧 BLUE 已检出，
-累计地图 UNKNOWN 与相机超时问题尚未闭环，参见 [今日实机记录](HARDWARE_FUSION.md)
+实机位置融合保持关闭，完成位置参考/外参/误差模型验收后再开启。
+2026-10-02 颜色传递、地图确认和红左/蓝右规划的自动回归已通过；新版本现场复测仍需完成。
+9 月历史现场记录曾出现地图 UNKNOWN 与相机超时，参见 [实机记录](HARDWARE_FUSION.md)
 及 [后融合部署契约](LATE_FUSION.md)。
+
+## 锥桶颜色接口升级（2026-10-02）
+
+1. 删除自定义参数中的 `red_color`；相机输出采用五项概率
+   `[RED, YELLOW, BLUE, ORANGE, UNKNOWN]`，编号为 0/1/2/3/4。
+2. 将任务管理旧左边界阈值改为 `min_red_cones`，旧右边界阈值改为 `min_blue_cones`；
+   不再使用 `min_yellow_cones`。仓库默认值均为 12，自定义值按左右需求迁移。
+3. 重建 FSD 消息及全部相关节点，再重建模拟 overlay。实机最小构建可执行
+   `./start_hardware_fusion.sh --build-only --lightweight`；两层构建和回归命令见
+   [开发指南](DEVELOPMENT.md#锥桶颜色回归验证)。首次升级不能直接使用 `--skip-build`。
+4. 结束旧运行实例，使用新 install 环境重新启动。实机根目录启动脚本会清理旧 WUTA
+   launch；单独执行 `ros2 launch` 时需自行保证没有旧节点混跑。
+5. 先用 `--debug-red --rviz` 检查红类和 XYZ，再关闭调试运行正常建图。检查融合红锥
+   `color: 0`、蓝锥 `color: 2`，多次确认后分别进入 `red_cones` / `blue_cones`。
+   同时核验左红右蓝的实际摆放和中心线方向；实机感知入口本身不启动规划控制。
+
+旧整数颜色地图及旧 rosbag 需要重录/重建或显式迁移，不能直接混用新消息结构。
+旧 ORANGE=3 可能是真橙锥，也可能来自旧 red 映射，不能无条件改成 RED。
+仿真验收必须提供实际红左/蓝右 YAML，且用绝对 `track_file:=/path/to/track.yaml`
+保证各模拟节点读同一文件；本次接口更新未自动改写旧蓝左/黄右赛道。
+编号迁移表及局部 YAML 示例见 [锥桶颜色](CONE_COLORS.md#4-旧配置与数据迁移)。

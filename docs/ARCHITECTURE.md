@@ -92,7 +92,7 @@ graph TD
 | `simulation_bridge` | `simulator_bringup` | 是 | 就绪、仿真开始输入、真值单圈对照计时、LiDAR→命令延迟、真值调试 pose/TF 与状态可视化；关闭真值定位时不注册 pose/TF 发布端点；不拥有 Trackdrive 圈次或 MissionState |
 | `lidar_detection_node` | `lidar_detection` | 是（`launch_fsd=true` 且 `use_track_truth_map=false`） | PCL/DL 检测；`/hesai/pandar` → `/perception/lidar/cones`、可视化 |
 | `cone_map_builder_node` | `cone_map_builder` | 是（`launch_fsd=true` 且 `use_track_truth_map=false`） | 精确时间 TF 变换、在线轨迹去重、颜色融合；检测、pose 与正式圈次 → 闭合 `/mapping/cone_map` |
-| `boundary_detector_node` | `boundary_detector` | 是（`launch_fsd`） | EXPLORE 局部中心线；闭环后优先从蓝黄锥配对，少量侧别错误时以局部边界切向筛选横跨赛道锥桶对，排序验收并冻结全局中心线 |
+| `boundary_detector_node` | `boundary_detector` | 是（`launch_fsd`） | EXPLORE 局部中心线；闭环后优先从红蓝锥配对，少量侧别错误时以局部边界切向筛选横跨赛道锥桶对，排序验收并冻结全局中心线 |
 | `path_generator_node` | `path_generator` | 是（`launch_fsd`） | Trackdrive 从冻结环线切取 40 m 前视段，按圈次、曲率、可见距离和置信度限速；Skidpad 固定四圈+25 m 退出路径 |
 | `controller_node` | `controller` | 是（`launch_fsd`） | 带单调路径进度的 Pure Pursuit 与限幅；Skidpad/Acceleration 停车后通知任务完成 |
 | `mission_manager_node` | `mission_manager` | 是（`launch_fsd`） | 唯一 MissionState 发布者；验证 RACE 门槛，用定位穿越有限起终线生成 `/system/lap_count`，第三圈后 FINISH |
@@ -109,13 +109,13 @@ graph TD
 `detection_fusion` 提供 C++ `detection_fusion_node_cpp`（投影/三维一对一关联及位置/颜色融合），
 并保留 Python `detection_fusion_node` 作为备用。
 它们通过独立融合入口启用；`camera_detection` 提供 C++ TensorRT 的
-`lwdetr_tensorrt_node`，并保留 Python `yolov8_node` 作为备用，支持 PT、ONNX
-和 TensorRT 推理。实机入口已接入外部 ZED 2i 和 M1 驱动。
+`lwdetr_tensorrt_node` 用于 LW-DETR；默认 YOLO 由 Python `yolov8_node` 使用 TensorRT，
+也支持 PT、ONNX。实机入口已接入外部 ZED 2i 和 M1 驱动。
 `simulator_bringup` 的 `simulated_stereo_detections` 在该入口模拟相机观测。
 详细架构、消息与限制见 [后融合说明](LATE_FUSION.md)。
-2026-09-25 实车橙锥调试增加原始点云到达即执行的相机引导局部聚类旁路；
-失败时使用正常融合的橙锥位置，发布当前帧标记并清除旧标记。
-该模式停用累积式地图节点，参数和测量记录见
+实机红锥/橙锥调试使用原始点云到达即执行的相机引导局部聚类旁路；
+分别筛选 RED=0 / ORANGE=3，失败时使用正常融合中同色锥桶，发布当前帧标记并清除旧标记。
+两个模式互斥并停用累积式地图节点，参数和测量记录见
 [实地调试说明](../WUTA-FSD/ros2_ws/src/perception/config/README.md)。
 `kiss_icp_wrapper` 提供上述可选 sanitizer。
 
@@ -142,8 +142,22 @@ graph TD
 融合还订阅同帧原始点云，为未匹配相机框进行点云裁剪、深度分层和局部聚类；默认过滤
 未匹配雷达目标。RViz 只显示点云和地图，叠框图像在独立窗口显示。
 三个根目录启动入口均会在实际启动前停止旧 WUTA launch 及子进程。
-现场已观察到 BLUE 单帧输出，但累计地图 UNKNOWN 的确认问题仍待解决，详见
-[今日实机开发与验收记录](HARDWARE_FUSION.md)。
+2026-10-02 自动回归已验证颜色确认和红左/蓝右规划；9 月历史现场记录曾出现
+BLUE 单帧输出而地图仍为 UNKNOWN，新版本现场验收仍需完成，详见
+[实机开发与验收记录](HARDWARE_FUSION.md)。
+
+### 锥桶颜色在各层的约定
+
+模型原始编号与 FSD 一致：RED=0、YELLOW=1、BLUE=2，保留 ORANGE=3、UNKNOWN=4。
+相机发布五项概率，双目适配保持颜色证据，后融合将接受的下标直接写入 `Cone.color`，
+建图累计颜色票后分别发布五个分组。边界检测使用红左/蓝右，黄锥和橙锥独立保存；
+任务管理按红/蓝数量、平衡与平均置信度验收地图。路径生成器和控制器消费中心线/路径，
+不重新解释模型类别编号。
+
+相机融合模式关闭位置猜色；仅在无颜色检测且开启 `assign_colors` 时，建图可按
+车体对齐的传感器侧向坐标猜红左/蓝右。模拟相机、颜色注入与真值地图也遵循同一枚举，
+保持 YAML 物理颜色。完整流程与旧赛道迁移见 [锥桶颜色](CONE_COLORS.md)，
+消息结构见 [ROS 接口](ROS_INTERFACE.md)。
 
 ## 5. Software Stack
 

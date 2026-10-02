@@ -90,7 +90,7 @@ parameters:
     v_kin_thresh: 1.0
   mission_manager_node:
     min_blue_cones: 12
-    min_yellow_cones: 12
+    min_red_cones: 12
     min_map_average_confidence: 0.40
     min_map_color_balance: 0.35
     min_localization_confidence: 0.45

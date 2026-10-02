@@ -94,7 +94,8 @@ class TrackTruthMapPublisher(Node):
         self.get_logger().info(
             "Publishing %d loaded track cones from %s directly to %s and %s"
             % (
-                len(self.cone_map.blue_cones)
+                len(self.cone_map.red_cones)
+                + len(self.cone_map.blue_cones)
                 + len(self.cone_map.yellow_cones)
                 + len(self.cone_map.orange_cones)
                 + len(self.cone_map.unknown_cones),
@@ -136,11 +137,13 @@ class TrackTruthMapPublisher(Node):
             self._cone(entry, Cone.COLOR_BLUE)
             for entry in track.get("blue_cones", []) or []
         ]
-        # FSD's ConeMap models its right boundary as yellow. Red route cones
-        # therefore use that compatible bucket in truth-map shortcut mode.
+        cone_map.red_cones = [
+            self._cone(entry, Cone.COLOR_RED)
+            for entry in track.get("red_cones", []) or []
+        ]
         cone_map.yellow_cones = [
             self._cone(entry, Cone.COLOR_YELLOW)
-            for key in ("yellow_cones", "yellow_low_cones", "yellow_high_cones", "red_cones")
+            for key in ("yellow_cones", "yellow_low_cones", "yellow_high_cones")
             for entry in track.get(key, []) or []
         ]
         cone_map.orange_cones = [
@@ -171,13 +174,15 @@ class TrackTruthMapPublisher(Node):
         markers.markers.append(delete)
 
         color_rgba = {
+            Cone.COLOR_RED: (1.0, 0.0, 0.0),
             Cone.COLOR_BLUE: (0.0, 0.4, 1.0),
             Cone.COLOR_YELLOW: (1.0, 0.9, 0.0),
             Cone.COLOR_ORANGE: (1.0, 0.5, 0.0),
             Cone.COLOR_UNKNOWN: (1.0, 1.0, 1.0),
         }
         cones = (
-            self.cone_map.blue_cones
+            self.cone_map.red_cones
+            + self.cone_map.blue_cones
             + self.cone_map.yellow_cones
             + self.cone_map.orange_cones
             + self.cone_map.unknown_cones

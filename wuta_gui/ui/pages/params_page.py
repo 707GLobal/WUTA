@@ -474,10 +474,10 @@ class ParamsPage(QWidget):
             'desc': '最小蓝色锥桶数（比赛准入）',
             'node': 'mission_manager_node'
         },
-        'min_yellow_cones': {
+        'min_red_cones': {
             'type': 'int', 'default': 12, 'range': (1, 50),
             'unit': '个', 'category': '任务管理',
-            'desc': '最小黄色锥桶数（比赛准入）',
+            'desc': '最小红色锥桶数（比赛准入）',
             'node': 'mission_manager_node'
         },
         'min_map_average_confidence': {

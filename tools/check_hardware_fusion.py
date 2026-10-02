@@ -70,7 +70,7 @@ class Check(Node):
             self.samples[name]['cones'] = len(msg.cones)
         elif name == 'map':
             self.samples[name]['cones'] = sum(len(getattr(msg, color + '_cones'))
-                for color in ('blue', 'yellow', 'orange', 'unknown'))
+                for color in ('red', 'blue', 'yellow', 'orange', 'unknown'))
 
     def status(self, msg):
         status = json.loads(msg.data)

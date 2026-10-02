@@ -1,19 +1,20 @@
 # 工控机实机感知与可视化
 
 当前默认加载 `yolov8sp2-int8.engine`（YOLOv8s TensorRT INT8，输入 1280x768）。
-实地调参总 YAML、实时橙锥模式和 2026-09-25 实测记录已集中在
+颜色编号直接使用模型定义：RED=0、YELLOW=1、BLUE=2，FSD 另保留 ORANGE=3、UNKNOWN=4。
+赛道为红左、蓝右；当前三类模型不输出橙色。完整传递和迁移说明见
+[锥桶颜色](CONE_COLORS.md)。历史实测保留当时配置，不代表当前颜色编号或新版本现场验收。
+实地调参总 YAML、实时红/橙锥模式和 2026-09-25 实测记录已集中在
 [perception/config/README.md](../WUTA-FSD/ros2_ws/src/perception/config/README.md)；
 参数文件为 [field_tuning.yaml](../WUTA-FSD/ros2_ws/src/perception/config/field_tuning.yaml)。
 启动脚本默认读取该 YAML，`--field-config PATH` 可指定另一份，命令行 `name:=value`
 覆盖文件值。
 
-以下是 2026-09-15 的历史 FP16 测试记录，供性能对比：
-
-当时默认加载 `best-new.engine`（TensorRT 10.9 FP16，固定 1280x768，batch 1）。
-使用已有两锥桶图和 GTX 1660 SUPER 测得纯 engine 中位约 25.8 ms；通过 WUTA
-相机后端执行的完整检测调用中位约 32.6 ms（含预处理、传输与 NMS）。
 首次部署请先运行 `./start_hardware_fusion.sh --build-only --lightweight`，
-再启动实机；若 engine 缺失，运行 `./tools/build_yolo_tensorrt.sh`。
+再启动实机；本次消息升级后也需重新构建，不能直接使用旧 install。
+若默认 INT8 engine 缺失，使用兼容的 TensorRT/Ultralytics Python 环境运行
+`tools/build_yolov8s_int8.py`，提供 `yolov8sp2.pt` 及标定图像目录。
+`tools/build_yolo_tensorrt.sh` 用于旧 YOLO FP16 引擎，不生成默认 P2 INT8 引擎。
 
 从仓库根目录启动：
 
@@ -50,7 +51,7 @@ M1 UDP 6699/7788 端口；若端口仍由 WUTA launch 之外的进程占用，�
   model_input_width:=1280 model_input_height:=768 \
   --calibration WUTA-FSD/ros2_ws/src/perception/calibration/camera_lidar.yaml \
   confidence_threshold:=0.25 inference_threads:=4 fusion_wait_sec:=0.10 \
-  publish_annotated_image:=true publish_unmatched_lidar:=false red_color:=3
+  publish_annotated_image:=true publish_unmatched_lidar:=false
 ```
 
 `--no-rviz` 禁用窗口；`--rviz-config PATH` 选择其他 RViz 配置。
@@ -82,13 +83,31 @@ RViz 仅保留上述点云与锥桶地图两项；YOLO 图像通过独立 rqt_im
 刷新频率由 GPU 推理速度决定。没有检测时仍显示无框画面。
 点云通过实时 `map <- rslidar` TF 显示；若点云提示变换错误，应检查 ZED 定位 TF 的时间覆盖范围。
 
-实时橙锥调试使用 `./start_hardware_fusion.sh --debug-orange --rviz`。
-该模式自动改用 `hardware_debug_orange.rviz`，固定帧为 `rslidar`，显示
-`/perception/debug/orange_markers` 的当前橙锥及 XYZ。每帧会清除旧标记，
-并且不启动累积式地图节点；深度或局部聚类失败时可由正常融合输出补位。
-不带 `--debug-orange` 时恢复上表的累积地图视图。
+实时调试选择如下，两种模式要求 C++ 融合后端，不能同时启用：
 
-## 今日开发记录与验收边界（2026-09-15）
+| 模式 | 命令 | RViz 配置 / marker 话题 |
+| --- | --- | --- |
+| 红色 RED=0 | `./start_hardware_fusion.sh --debug-red --rviz` | `hardware_debug_red.rviz` / `/perception/debug/red_markers` |
+| 实际橙色 ORANGE=3 | `./start_hardware_fusion.sh --debug-orange --rviz` | `hardware_debug_orange.rviz` / `/perception/debug/orange_markers` |
+
+两者固定帧均为 `rslidar`，显示当前锥桶及 XYZ；每帧清除旧标记，0.25 s 自动过期，
+不启动累积式地图节点。深度或局部聚类失败时可由正常融合输出补位。
+当前三类模型下橙锥模式没有目标是预期结果。恢复累积地图时需关闭两个调试开关，
+包括自定义 field YAML 中的开关；默认 YAML 的 `debug_red` / `debug_orange` 均为 false。
+
+## 当前版本验证（2026-10-02）
+
+本次颜色接口、建图和规划修改已完成 FSD 8 个相关包及模拟 overlay 5 个包构建，
+34 项单元测试与 12 项实际 ROS 接口测试通过，含红色 0 的 C++/Python 融合、
+地图颜色确认、红左/蓝右局部及闭环中心线、任务准入和独立红/橙调试。
+测试命令见 [开发指南](DEVELOPMENT.md#锥桶颜色回归验证)。这些结果不替代实机
+运动状态、多锥遮挡及同步标定验收；以下 9 月现场数据也不是新版本复测结果。
+
+## 历史开发记录与验收边界（2026-09-15）
+
+当时默认加载 `best-new.engine`（TensorRT 10.9 FP16，固定 1280x768，batch 1）。
+已有两锥桶图和 GTX 1660 SUPER 测得纯 engine 中位约 25.8 ms；完整检测调用中位
+约 32.6 ms（含预处理、传输与 NMS），仅用于历史性能对比。
 
 ### 已完成
 
@@ -97,8 +116,8 @@ RViz 仅保留上述点云与锥桶地图两项；YOLO 图像通过独立 rqt_im
   `/rslidar_points` 的真实点云，不再使用仿真点云。
 - 默认模型切换为 `camera_detection/models/best-new.engine`，1280x760 训练输入按 stride
   补齐为 1280x768。YOLO 使用 TensorRT 10.9 FP16，运行状态为 `tensorrt`；
-  仍可显式传入 PT 或 ONNX 权重。模型类别
-  `red/yellow/blue` 映射为橙/黄/蓝，其中 `red` 按项目数据语义映射为橙色锥桶。
+  仍可显式传入 PT 或 ONNX 权重。当时 `red/yellow/blue` 映射为橙/黄/蓝；
+  2026-10-02 已改成同号红/黄/蓝直接传递。
 - YOLO 输出保留 ZED 曝光 header 和 1280x720 原图坐标，叠框图像发布到
   `/camera/yolo/image_annotated`。启动 RViz 时默认另开 rqt_image_view 窗口显示图像。
 - M1 地面 RANSAC 增加地面法向约束，法向与雷达 Z 轴夹角最多 5°，避免室内墙面
@@ -131,7 +150,7 @@ RViz 仅保留上述点云与锥桶地图两项；YOLO 图像通过独立 rqt_im
 | 被过滤的未匹配雷达聚类 | 633 个 |
 
 抽样 YOLO 蓝色检测的蓝色概率为 `0.60698`，双目位置有效；融合输出实际观察到
-`color: 1`（BLUE）、置信度 `0.62062` 的锥桶。因此相机类别映射和单帧融合着色已经
+`color: 1`（旧接口 BLUE；当前 BLUE=2）、置信度 `0.62062` 的锥桶。因此相机类别映射和单帧融合着色已经
 生效。该次采样末尾地图仍有 2 个 `unknown_cones`，尚无 `blue_cones`。
 
 图像蓝框、单帧蓝色融合目标和地图蓝色属于三层不同判定：
@@ -143,11 +162,11 @@ RViz 仅保留上述点云与锥桶地图两项；YOLO 图像通过独立 rqt_im
    70%，才从白色 UNKNOWN 改为蓝色。未达到确认次数、观测关联到不同轨迹，或大量
    雷达帧发生 `camera_timeout` 时，地图会继续显示白色。
 
-当前白色标记位于建图确认层。20 秒内 111/128 个雷达融合周期没有取得 60 ms 内的
+该次白色标记位于建图确认层。20 秒内 111/128 个雷达融合周期没有取得 60 ms 内的
 相机检测，语义观测较稀疏；同时需要继续检查框引导聚类位置抖动是否超过 builder 的
 0.5 m 合并距离。不能仅凭图像出现蓝框判断地图已经取得三次同轨迹蓝色票。
 
-### 剩余工作
+### 当时记录的待验收项
 
 - 提高相机检测有效吞吐并优化雷达/相机时间关联，降低 `camera_timeout` 占比；评估
   60 ms 同步窗口和“每个相机帧最多使用一次”的策略是否适合当前 M1/ZED 频率。
@@ -162,4 +181,4 @@ RViz 仅保留上述点云与锥桶地图两项；YOLO 图像通过独立 rqt_im
 
 原始标定填在 `perception/calibration/camera_lidar.example.yaml`，运行配置
 `camera_lidar.yaml` 使用相同矩阵。权重、运行外参、build/install/log、
-独立 Python 依赖均不提交；代码尚未提交或推送。
+独立 Python 依赖均不提交；上述历史记录中的代码在当时尚未提交或推送。

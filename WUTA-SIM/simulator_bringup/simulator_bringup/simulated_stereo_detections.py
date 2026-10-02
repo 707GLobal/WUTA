@@ -10,7 +10,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import CameraInfo
-from wuta_msgs.msg import CameraConeDetection, CameraConeDetectionArray
+from wuta_msgs.msg import CameraConeDetection, CameraConeDetectionArray, Cone
 from simulator_bringup.simulated_cone_colorizer import _load_truth_cones, _yaw_from_odometry
 from simulator_bringup.track_truth_map_publisher import _resolve_track_file
 
@@ -73,9 +73,9 @@ class SimulatedStereoDetections(Node):
             detection.detection_id = index
             detection.bbox_xyxy = box
             detection.confidence = 0.95
-            if color in (1, 2) and self.rng.random() < self.get_parameter('color_error_probability').value:
-                color = 3-color
-            probs = [0.02, 0.02, 0.02, 0.02]
+            if color in (Cone.COLOR_RED, Cone.COLOR_BLUE) and self.rng.random() < self.get_parameter('color_error_probability').value:
+                color = Cone.COLOR_BLUE if color == Cone.COLOR_RED else Cone.COLOR_RED
+            probs = [0.015] * 5
             probs[color] = 0.94
             detection.color_probabilities = probs
             sigma = np.array([0.025, 0.025, 0.03+0.0015*distance**2])

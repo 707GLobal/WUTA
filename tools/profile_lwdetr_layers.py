@@ -37,7 +37,7 @@ def main():
     if image is None:
         raise RuntimeError(f'Cannot read {args.image}')
 
-    model = YoloModel(args.engine, red_color=3)
+    model = YoloModel(args.engine)
     profiler = LayerProfiler()
     model.context.profiler = profiler
     for _ in range(2):
