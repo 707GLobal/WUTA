@@ -27,6 +27,11 @@ FSD 使用 `小登测试` 分支；嵌套的 KISS-ICP 和 robot_localization 必
 相机概率长度为 5，地图新增 `red_cones`；旧节点需全部退出后使用新构建启动。
 删除 `red_color`，任务准入使用 `min_red_cones` / `min_blue_cones`。
 旧参数、整数颜色数据和赛道迁移见 [锥桶颜色](CONE_COLORS.md)。
+LiDAR 模拟器子模块现使用
+[`GaoMingHa0/perception_simulation`](https://github.com/GaoMingHa0/perception_simulation) 的 `main`。
+已有 clone 在更新主仓库后执行 `git submodule sync --recursive` 和
+`git submodule update --init --recursive`，使本地地址与记录的提交一致。
+该仓库已补齐实时扫描优化、颜色编号同步及颜色归一化/未知色修复。
 
 ## 当前可运行入口
 

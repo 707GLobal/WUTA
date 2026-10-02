@@ -242,3 +242,18 @@ ROS_DOMAIN_ID=91 ROS_LOCALHOST_ONLY=1 PYTHONNOUSERSITE=1 \
 红色 0 在 C++/Python 融合中传递、红/蓝/黄/橙独立建图及颜色确认、未知色位置兜底、
 局部和闭环中心线方向、任务准入、独立红/橙调试。
 这组回归验证接口与算法语义，不代替新版本实机检测精度、外参、时基和多锥场景验收。
+
+### 模拟器颜色补全验证
+
+LiDAR 模拟器子模块使用 `GaoMingHa0/perception_simulation` 的 `main`，地址由主仓库
+`.gitmodules` 记录。现已补全只给颜色时的锥型/尺寸/编号选择、UNKNOWN=4 的 YAML 加载，
+以及不一致颜色元数据的拒绝。核心测试无需启动 ROS 或实机，从仓库根目录执行：
+
+```bash
+cd WUTA-SIM/perception_simulation
+PYTHONNOUSERSITE=1 /usr/bin/python3 -m pytest tests/test_lidar_core.py -q
+```
+
+2026-10-02 补全验证：17 项核心测试通过，`lidar_sim` 单包构建通过。
+测试包括 YAML 经真实扫描处理后仍保留红 0、黄 1、蓝 2、橙 3、未知 4，
+且保留原有遮挡、坐标变换与实时性回归。此补全不自动重写旧赛道布局。
