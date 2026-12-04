@@ -1,7 +1,7 @@
 [submodule "WUTA-FSD"]
 	path = WUTA-FSD
 	url = https://github.com/GaoMingHa0/WUTA-FSD.git
-	branch = 小登测试
+	branch = mpc_test
 [submodule "WUTA-SIM/perception_simulation"]
 	path = WUTA-SIM/perception_simulation
 	url = https://github.com/GaoMingHa0/perception_simulation.git
