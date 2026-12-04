@@ -35,7 +35,7 @@ git submodule update --init --recursive
 | 用途 | 实际文件 |
 | --- | --- |
 | 仿真 LiDAR | `WUTA-SIM/perception_simulation/config/lidar_simulator.yaml` |
-| 仿真 INS（submodule） | `WUTA-SIM/wuta-ins-simulator/launch/ins_simulator.launch.py` |
+| 仿真 INS（submodule） | `WUTA-SIM/ins_simulator/launch/ins_simulator.launch.py` |
 | 赛道 | 全部位于 `WUTA-SIM/perception_simulation/tracks/` |
 | 感知/地图/规划/控制 | 各 FSD package 的 `config/*.yaml` |
 | KISS-ICP | `WUTA-FSD/ros2_ws/src/localization/kiss_icp_wrapper/config/kiss_icp_hesai128.yaml` |

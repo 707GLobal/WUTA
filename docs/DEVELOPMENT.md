@@ -66,7 +66,7 @@ cd /path/to/WUTA
 git submodule update --init --recursive
 ```
 
-INS 包位于 `WUTA-SIM/wuta-ins-simulator`，并已是 `simulator_bringup` 的运行依赖；因此
+INS 包位于 `WUTA-SIM/ins_simulator`，并已是 `simulator_bringup` 的运行依赖；因此
 `--packages-up-to simulator_bringup` 会一并构建它。
 
 ## 3. 开发工作流
@@ -126,7 +126,7 @@ INS 包位于 `WUTA-SIM/wuta-ins-simulator`，并已是 `simulator_bringup` 的�
 - RViz 默认关闭 `/hesai/pandar` 原始点云和 `/perception/lidar/cones_viz`
   未知色检测层。二者是白色调试层；检查颜色时优先看
   `/sim/lidar/track_cones` 与 `/mapping/cone_map_viz`。
-- INS 是 `WUTA-SIM/wuta-ins-simulator` submodule，默认与 KISS-ICP + EKF 一起启动；
+- INS 是 `WUTA-SIM/ins_simulator` submodule，默认与 KISS-ICP + EKF 一起启动；
   默认由 `/sim/ground_truth -> /cg410/odometry -> ekf_node -> /localization/pose` 约束定位。
   KISS 的 `/kiss/odometry` 保留用于诊断和 map_saver，但不直接把全局 pose 送进 EKF；仅当
   `fuse_kiss_odometry:=true` 时，sanitizer 才把通过检查的增量速度/yaw rate 送入 EKF。需要真值回退时使用

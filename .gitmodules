@@ -14,7 +14,7 @@
 	path = WUTA-SIM/can_simulator
 	url = https://github.com/707GLobal/can_simulator.git
 	branch = main
-[submodule "WUTA-SIM/wuta-ins-simulator"]
-	path = WUTA-SIM/wuta-ins-simulator
-	url = https://github.com/Litieyue/wuta-ins-simulator.git
+[submodule "WUTA-SIM/ins_simulator"]
+	path = WUTA-SIM/ins_simulator
+	url = https://github.com/707GLobal/ins_simulator.git
 	branch = main

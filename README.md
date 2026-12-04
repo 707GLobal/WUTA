@@ -75,7 +75,7 @@ source /opt/ros/humble/setup.bash
 | `WUTA-SIM/perception_simulation` | LiDAR 感知模拟器 | `main` |
 | `WUTA-SIM/vehicle_model` | 车辆模型 | `main` |
 | `WUTA-SIM/can_simulator` | CAN 模拟器 | `main` |
-| `WUTA-SIM/wuta-ins-simulator` | INS/CG-410 里程计模拟器 | `main` |
+| `WUTA-SIM/ins_simulator` | INS/CG-410 里程计模拟器 | `main` |
 | `WUTA-SIM/simulator_bringup` | 模拟器统一启动包 | 主仓库目录 |
 
 `WUTA-FSD` 内部还包含 `kiss-icp` 和 `robot_localization` 两个递归子模块。
@@ -114,7 +114,7 @@ collaborator 权限不会自动赋予对子模块的写权限；这不影响公�
 
 主仓库当前记录的子模块包括：`WUTA-FSD`、`WUTA-SIM/perception_simulation`、
 `WUTA-SIM/vehicle_model`、`WUTA-SIM/can_simulator` 和
-`WUTA-SIM/wuta-ins-simulator`。其中 `WUTA-FSD` 使用 `小登测试` 分支，其余四个
+`WUTA-SIM/ins_simulator`。其中 `WUTA-FSD` 使用 `小登测试` 分支，其余四个
 子仓库使用 `main` 分支；实际代码版本由主仓库提交
 中的 submodule commit 固定。
 
@@ -168,7 +168,7 @@ git add WUTA-FSD
 git add WUTA-SIM/perception_simulation
 git add WUTA-SIM/vehicle_model
 git add WUTA-SIM/can_simulator
-git add WUTA-SIM/wuta-ins-simulator
+git add WUTA-SIM/ins_simulator
 ```
 
 一次更新多个子模块时，先检查指针变化，再统一提交：
@@ -177,7 +177,7 @@ git add WUTA-SIM/wuta-ins-simulator
 git diff --submodule=log
 git add WUTA-FSD WUTA-SIM/perception_simulation \
   WUTA-SIM/vehicle_model WUTA-SIM/can_simulator \
-  WUTA-SIM/wuta-ins-simulator
+  WUTA-SIM/ins_simulator
 git commit -m "update simulator submodules"
 git push origin main
 ```
@@ -191,7 +191,7 @@ git submodule update --remote --merge WUTA-FSD
 git submodule update --remote --merge WUTA-SIM/perception_simulation
 git submodule update --remote --merge WUTA-SIM/vehicle_model
 git submodule update --remote --merge WUTA-SIM/can_simulator
-git submodule update --remote --merge WUTA-SIM/wuta-ins-simulator
+git submodule update --remote --merge WUTA-SIM/ins_simulator
 ```
 
 该命令只会在本地移动子模块指针；还必须执行 `git add <子模块路径>`、提交并推送主仓库，其他人才能获得更新后的版本。

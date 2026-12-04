@@ -89,7 +89,7 @@ ROS 环境导致话题看似缺失。
 
 ## 默认 INS 与融合定位链
 
-`WUTA-SIM/wuta-ins-simulator` 是主仓库记录的 Git submodule。首次拉取或更新主仓库后，
+`WUTA-SIM/ins_simulator` 是主仓库记录的 Git submodule。首次拉取或更新主仓库后，
 先在根目录执行：
 
 ```bash
