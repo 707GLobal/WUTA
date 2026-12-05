@@ -4,7 +4,7 @@
 	branch = mpc_test
 [submodule "WUTA-SIM/perception_simulation"]
 	path = WUTA-SIM/perception_simulation
-	url = https://github.com/GaoMingHa0/perception_simulation.git
+	url = https://github.com/707GLobal/perception_simulation.git
 	branch = main
 [submodule "WUTA-SIM/vehicle_model"]
 	path = WUTA-SIM/vehicle_model
