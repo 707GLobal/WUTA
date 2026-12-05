@@ -71,7 +71,7 @@ source /opt/ros/humble/setup.bash
 
 | 路径 | 说明 | 分支 |
 | --- | --- | --- |
-| `WUTA-FSD` | FSD 算法栈 | `小登测试` |
+| `WUTA-FSD` | FSD 算法栈 | `mpc_test` |
 | `WUTA-SIM/perception_simulation` | LiDAR 感知模拟器 | `main` |
 | `WUTA-SIM/vehicle_model` | 车辆模型 | `main` |
 | `WUTA-SIM/can_simulator` | CAN 模拟器 | `main` |
@@ -114,7 +114,7 @@ collaborator 权限不会自动赋予对子模块的写权限；这不影响公�
 
 主仓库当前记录的子模块包括：`WUTA-FSD`、`WUTA-SIM/perception_simulation`、
 `WUTA-SIM/vehicle_model`、`WUTA-SIM/can_simulator` 和
-`WUTA-SIM/ins_simulator`。其中 `WUTA-FSD` 使用 `小登测试` 分支，其余四个
+`WUTA-SIM/ins_simulator`。其中 `WUTA-FSD` 使用 `mpc_test` 分支，其余四个
 子仓库使用 `main` 分支；实际代码版本由主仓库提交
 中的 submodule commit 固定。
 
@@ -147,7 +147,7 @@ git commit -m "describe the change"
 git push origin main
 ```
 
-`WUTA-FSD` 使用 `小登测试` 分支；其余四个子模块使用 `main` 分支。不要在主仓库目录直接使用 `git add -A`，否则容易把构建产物或无关改动误加入主仓库。
+`WUTA-FSD` 使用 `mpc_test` 分支；其余四个子模块使用 `main` 分支。不要在主仓库目录直接使用 `git add -A`，否则容易把构建产物或无关改动误加入主仓库。
 
 ### 在主仓库更新子模块指针
 
@@ -207,39 +207,39 @@ git diff --submodule=log
 `simulator_bringup` 是 WUTA 仿真系统的统一 ROS 2 启动包。各模拟器仍是独立包；
 本包通过包含它们各自的 launch 文件进行编排，并可选启动 WUTA-FSD Level A
 闭环。默认定位链由 `ins_simulator`、KISS-ICP、EKF 和 localization_manager 组成：
-INS 将 ground truth 加噪后发布 `/cg410/odometry`，KISS-ICP 从 `/hesai/pandar` 生成
+INS 将 ground truth 加噪后发布 `/chcnav/odometry`，KISS-ICP 从 `/hesai/pandar` 生成
 `/kiss/odometry`，EKF 融合后经 localization_manager 发布 `/localization/pose`。
 
 ## 系统依赖与启动顺序
 
 1. `vehicle_model` 先启动，接收 WUTA-FSD 的
-   `autoware_msgs/msg/Command`，发布 `/sim/ground_truth`。
-2. `can_simulator` 和 `lidar_sim` 在 ground truth 源启动后再启动。
-3. `can_simulator`、`lidar_sim` 与 `ins_simulator` 默认启动；INS 发布模拟 CG-410
-   里程计。
+   `autoware_msgs/msg/Command`（只订阅 `/sim/can_control_command`），发布 `/sim/ground_truth`。
+2. `lidar_sim` 在 ground truth 源启动后再启动。
+3. `can_simulator`（严格 VCU，`vcan0`）、`lidar_sim` 与 `ins_simulator` 默认启动；INS
+   发布 `/chcnav/odometry`、`/chcnav/velocity` 和 `/chcnav/gnss_status`。
 4. 随后默认启动 KISS-ICP、EKF 和 localization_manager，产生统一定位输出。
 5. 启用 `launch_fsd` 时，WUTA-FSD 按数据流顺序启动：
    `lidar_detection` -> `cone_map_builder` -> `boundary_detector` ->
    `mission_manager` -> `path_generator` -> `controller`.
 
-`simulation_bridge` 默认提供就绪状态以及（`auto_start:=true` 时）`/system/start_command`。
+`simulation_bridge` 负责就绪状态、计时与延迟；出发/模式/急停由 `can_interface` 从
+`0x1E4`/`0x501` 解析，bridge 不再发布这三类输入。
 `mission_manager` 是 `/system/mission_state` 的唯一发布者，负责 READY、EXPLORE 与 FINISH 转换。
 默认的 `/localization/pose` 与动态 `odom -> base_link` TF 由融合定位链发布；bridge 的真值
 pose/TF 仅在 `use_ground_truth_localization:=true` 时启用。
 
 ## 构建
 
-推荐从仓库根目录使用一键脚本。它会先调用 WUTA-FSD 自带的
-`ros2_ws/build_ws.sh` 完整构建 16 个 FSD 包，再构建模拟器 overlay：
+推荐从仓库根目录使用一键脚本。它会先 `colcon build` 完整构建 17 个 FSD 包，
+再构建模拟器 overlay：
 
 ```bash
 cd /path/to/WUTA
 ./start_simulator.sh
 ```
 
-每次实际启动前，脚本会先停止由普通仿真、后融合仿真或实机融合入口启动的上一套
-WUTA 进程，避免旧节点继续占用话题、设备端口或可视化窗口。`--build-only`、
-`--show-args` 和实机 `--view-only` 不会停止正在运行的系统。
+每次实际启动前，脚本会先停止上一套 WUTA launch 进程，避免旧节点继续占用话题、
+设备端口或可视化窗口。`--build-only` 不会停止正在运行的系统。
 
 ### 一键脚本参数
 
@@ -250,6 +250,10 @@ WUTA 进程，避免旧节点继续占用话题、设备端口或可视化窗口
 | `--build-only` | 完成构建后退出，不启动 ROS 节点 |
 | `--skip-build` | 使用已有安装空间直接启动 |
 | `--rviz` | 启动时同时打开 RViz2 默认可视化配置 |
+| `--no-rviz` | 启动时不打开 RViz2 |
+| `--lightweight` | 限制并行构建任务数（≤8 GB 内存机器） |
+| `--can-device N` | 指定 SocketCAN 接口（默认 `vcan0`） |
+| `--smoke` | 无头启动并做 10 秒自检后退出 |
 | `--config PATH` | 读取 YAML 构建/启动默认参数；命令行标志与 `name:=value` 可覆盖其中任意项 |
 | `-h` / `--help` | 显示脚本帮助 |
 | `--` | 后续参数全部原样传给 ROS launch |
@@ -284,7 +288,10 @@ WUTA 进程，避免旧节点继续占用话题、设备端口或可视化窗口
 # 选择赛道和任务模式
 ./start_simulator.sh track_file:=skidpad mission_mode:=skidpad
 
-# Skidpad 完整闭环并打开 RViz（起点自动为 -15 m）
+# 10 秒无头冒烟
+./start_simulator.sh --skip-build --smoke
+
+# Skidpad 完整闭环并打开 RViz（赛道 YAML 起点为 -15 m）
 ./start_simulator.sh --rviz track_file:=skidpad mission_mode:=skidpad
 
 # 真值定位调试：不启动 INS、KISS-ICP 或 EKF
@@ -297,10 +304,8 @@ WUTA 进程，避免旧节点继续占用话题、设备端口或可视化窗口
 # 调整依赖阶段之间的启动间隔
 ./start_simulator.sh startup_delay:=1.0
 
-# 自定义车辆初始位姿
-./start_simulator.sh -- \
-  track_file:=/path/to/track.yaml \
-  start_x:=1.0 start_y:=2.0 start_yaw:=0.5
+# 使用自定义赛道（起点由该 YAML 的 track.start_pose 决定）
+./start_simulator.sh -- track_file:=/path/to/track.yaml
 ```
 
 手动构建时，必须先完整构建并加载 WUTA-FSD，再构建模拟器 overlay。这样
@@ -308,7 +313,7 @@ WUTA 进程，避免旧节点继续占用话题、设备端口或可视化窗口
 
 ```bash
 cd /path/to/WUTA/WUTA-FSD/ros2_ws
-./build_ws.sh
+colcon build --symlink-install
 source install/setup.bash
 
 cd ../../WUTA-SIM
@@ -323,21 +328,23 @@ source install/setup.bash
 ros2 launch simulator_bringup simulator.launch.py
 ```
 
-常用启动参数：
+常用启动参数（`auto_start`、`manual_ready` 属于模块参数，需通过一键脚本或模块 YAML 设置）：
 
 ```bash
 ros2 launch simulator_bringup simulator.launch.py launch_fsd:=false
 ros2 launch simulator_bringup simulator.launch.py launch_rviz:=true
-ros2 launch simulator_bringup simulator.launch.py track_file:=skidpad mission_mode:=skidpad
+./start_simulator.sh track_file:=skidpad mission_mode:=skidpad
 ros2 launch simulator_bringup simulator.launch.py startup_delay:=1.0
 ros2 launch simulator_bringup simulator.launch.py use_ground_truth_localization:=true
-ros2 launch simulator_bringup simulator.launch.py auto_start:=false
+./start_simulator.sh auto_start:=false
 ros2 launch simulator_bringup simulator.launch.py \
-  track_file:=/path/to/track.yaml start_x:=1.0 start_y:=2.0 start_yaw:=0.5
+  track_file:=/path/to/track.yaml
 ```
 
-`track_file` 和 `mission_mode` 应选择同一比赛项目。若赛道起点不是原点，还需传入
-一致的 `start_x`、`start_y` 和 `start_yaw`。
+`track_file` 和 `mission_mode` 应选择同一比赛项目。直接 `ros2 launch` 时模块参数取模块
+YAML 默认值；切换赛项/赛道建议用 `./start_simulator.sh`，脚本会把同一份值注入
+can_simulator、bridge 与 mission_manager。车辆起点直接从所选赛道 YAML 的
+`track.start_pose` 读取；修改赛道起点只需改该 YAML，不再传 `start_x/start_y/start_yaw`。
 
 定位相关参数如下。`use_ground_truth_localization:=true` 是唯一推荐的“无需 INS/EKF”调试
 方式：启动文件会自动关闭 INS、KISS-ICP、EKF 与 localization_manager，并由 bridge 发布
@@ -351,22 +358,38 @@ ros2 launch simulator_bringup simulator.launch.py \
 | 真值定位调试（不接 INS/EKF） | `use_ground_truth_localization:=true` | bridge 发布真值 pose/TF；INS 与融合定位自动关闭 |
 | 仅仿真传感器/RViz | `launch_fsd:=false use_ground_truth_localization:=true` | 不启动 FSD 感知、规划、控制；保留真值传感器与 TF |
 
-其他常用 launch 参数：`auto_start:=false` 停留在 `IDLE` 等待外部任务状态；`start_x:=auto`
-会在 Skidpad 自动选用 `-15 m`、其它赛项选用 `0 m`；可用 `wheel_base`、`max_steer_angle`
-和 `vehicle_dt` 覆盖车辆模型参数。
+其他常用 launch 参数：`auto_start:=false` 停留在 `IDLE` 等待外部任务状态；车辆起点由
+`track_file` 指向的赛道 YAML 中 `track.start_pose` 决定（Skidpad `-15 m`、
+Acceleration `-0.30 m`、Trackdrive `0 m` 已写在各自赛道文件里）。
 
-LiDAR 可见性参数 `lidar_enable_occlusion:=true` 默认模拟锥筒之间的视线遮挡：在相近方位角上，
-近处锥筒会遮住远处锥筒。设为 `false` 时会忽略遮挡，FOV 和量程内的锥筒都会进入
-`/hesai/pandar`，适合隔离验证规划/控制；它不影响 `map` 坐标系下的静态真值地图
+车辆动力学、CAN、INS、LiDAR 与辅助节点的调参分两层：各包 `config/*.yaml` 是独立启动时的
+默认值；[`config/simulator_defaults.yaml`](config/simulator_defaults.yaml) 的 `modules` 段
+按模块列出全部可调项（包括 `channel`、`mission_mode`、`auto_start`、`track_file`、
+`manual_ready` 等运行时项），系统启动时覆盖模块默认值。`launch_arguments` 只保留启动编排项
+（启动哪些链路、RViz、启动间隔），不再单独维护模块参数。
+
+LiDAR 可见性参数在 `modules.lidar_simulator` 中配置，也可直接改
+`WUTA-SIM/perception_simulation/config/lidar_simulator.yaml`（独立启动时的默认值）。
+`enable_occlusion: true` 默认模拟锥筒之间的视线遮挡：在相近方位角上，近处锥筒会遮住
+远处锥筒。设为 `false` 时会忽略遮挡，FOV 和量程内的锥筒都会进入 `/hesai/pandar`，
+适合隔离验证规划/控制；它不影响 `map` 坐标系下的静态真值地图
 `/sim/lidar/track_cones`。
 
 ### 启动默认参数配置
 
 根目录的 [`config/simulator_defaults.yaml`](config/simulator_defaults.yaml) 是
-`start_simulator.sh` 的默认参数来源。`build` 段包含 `clean`、`skip_build`、`build_only`；
-`launch_arguments` 段包含当前 `simulator.launch.py` 声明的全部参数：赛道/任务、FSD、定位、
-RViz、车辆模型和初始位姿。脚本不依赖 `yq` 或 PyYAML，而是使用内置的扁平 YAML 解析器。
-命令行参数始终优先，例如 `track_file:=skidpad` 仅覆盖配置中的 `track_file`。使用另一份配置可传入：
+`start_simulator.sh` 的默认参数来源，分为三段：
+
+- `build`：`clean`、`skip_build`、`build_only`
+- `launch_arguments`：启动编排项（`launch_fsd`、建图/融合模式、定位链路、RViz、启动间隔）
+- `modules`：各仿真模块的全部可调参数（含 `channel`、`mission_mode`、`auto_start`、
+  `track_file`、`manual_ready`），启动时覆盖模块 `config/*.yaml` 的默认值
+
+脚本使用 PyYAML 解析配置，把 `modules` 合并进各模块默认 YAML，生成
+`<运行目录>/configs/sim/params_*.yaml` 后传给 `simulator.launch.py`，并据此派生
+`can_device`、`mission_mode`、`track_file` 等内部 launch 参数；若出现模块 YAML 中不存在的
+键会直接报错。命令行 `name:=value` 优先，且模块参数会被合并回 `modules`（例如
+`auto_start:=false`、`track_file:=skidpad`）。使用另一份配置可传入：
 
 ```bash
 ./start_simulator.sh --config /path/to/simulator_defaults.yaml --rviz
@@ -426,30 +449,20 @@ python3 -m wuta_gui --wuta-root /path/to/WUTA
 ### 使用流程
 
 1. **构建页面**：选择构建模式（增量 / 清理重建 / 跳过），可选"轻量构建"限制并行编译数，点击"开始构建"。
-2. **调参页面**：按分类调整 78 个节点参数（Skidpad / Acceleration / Trackdrive / 路径规划 / 建图与闭环 / LiDAR 检测 / 模拟相机 / 车辆控制 / 边界配对 / 任务管理），点击"保存参数"生成配置文件（保存在 `wuta_gui/params/`）。
-3. **启动页面**：
+2. **启动页面**：
    - 选择任务模式（Trackdrive / Skidpad / Acceleration）、赛道文件；
-   - 在"参数配置"下拉框中选择刚保存的参数文件；
-   - 勾选"启动 RViz 可视化"与"自动发车"后点击"启动仿真"。
-4. **顶栏 / 计时面板**：实时显示车速、位姿、航向、延迟，以及圈时 / 绕桩 / 直线加速计时。
-5. **日志页面**：实时查看仿真输出，可导出或打开日志目录（`logs/`）。
+   - 勾选启动 RViz 与自动发车；
+   - 点击"启动仿真"；
+   - 运行中可用“急停”直接触发制动，或用“传感器失效”模拟 `0x301` 心跳丢失，验证是否进入急停。
+3. **顶栏 / 计时面板**：实时显示车速、位姿、航向、延迟，以及圈时 / 绕桩 / 直线加速计时。
 
-### 参数生效机制
+### 参数与日志
 
-参数文件格式（`wuta_gui/params/*.yaml`）：
-
-```yaml
-metadata:
-  description: WUTA 参数配置文件 - my_config
-  format: 按节点分组，启动时由 start_simulator.sh 在 launch 阶段注入生效
-parameters:
-  path_generator_node:
-    trackdrive.explore.max_velocity: 3.0
-  controller_node:
-    ld_ratio: 2.5
-```
-
-启动时，GUI 通过 `--params-file=...` 将所选文件传给 `start_simulator.sh`，脚本将其注入 `simulator_bringup` 的 launch 文件，节点**启动即带参数**，无需启动后再逐节点加载，也无需重启等待。
+GUI 只保留构建与启动两页，不提供参数编辑或日志查看；参数统一在
+`config/simulator_defaults.yaml` 和各包 yaml 中修改，起点由所选赛道 YAML 的
+`track.start_pose` 决定。
+GUI 启动日志写入本次运行目录 `wuta_logs/simulation/<赛项>/<时间戳>/sim_modules/gui.log`，
+不再写仓库根目录 `logs/`。
 
 ### 与 FSD / SIM 的解耦
 
@@ -458,7 +471,7 @@ GUI 与 FSD、SIM 之间只存在三类接口，可独立开发：
 | 接口 | 说明 |
 | --- | --- |
 | `start_simulator.sh` | 唯一的构建/启动入口（GUI 通过 `bash start_simulator.sh ...` 调用） |
-| ROS 话题 | `/system/*`（状态/计时/发车/急停）、`/sim/*`（真值），消息类型见 `docs/ROS_INTERFACE.md` |
+| ROS 话题 | `/system/*`（状态/计时/发车/急停）、`/sim/*`（真值、CAN 控制/命令），消息类型见 `docs/ROS_INTERFACE.md` |
 | 只读数据 | 只读 SIM 赛道文件（`WUTA-SIM/perception_simulation/tracks/`）用于选择；只读 FSD/SIM 构建产物用于构建状态提示 |
 
 所有跨仓库路径集中定义于 `wuta_gui/core/workspace.py`，调整布局时只需修改一处。GUI 自身不写入任何 FSD/SIM 文件。
@@ -479,14 +492,13 @@ wuta_gui/
 │   ├── main_window.py     # 主窗口：顶栏 + 侧边栏 + 页面切换
 │   ├── status_bar.py      # 顶栏车辆状态
 │   ├── timing_panel.py    # 比赛计时面板
-│   └── pages/             # 构建 / 启动 / 调参 / 日志 页面
-└── params/                # 参数配置文件（default_params.yaml 入库，其余忽略）
+│   └── pages/             # 构建 / 启动页面
 ```
 
 ### 常见问题
 
 - **未检测到 ROS 环境**：面板底栏显示 ⚠ 提示，功能受限；请先完成一次构建后重启面板。
-- **参数看起来没生效**：确认启动页"参数配置"选中的是保存后的文件（而非"默认配置"）；速度/控制器类参数请观察顶栏车速或 RViz 表现。
+- **参数看起来没生效**：节点参数统一在各模块 `config/*.yaml`（如 `planning/path_generator/config/path_generator.yaml`、`control/controller/config/controller.yaml`），修改后需重启节点；请观察顶栏车速或 RViz 表现。
 - **调整样式**：所有颜色、字体、控件样式统一在 `ui/theme.py` 中维护。
 
 ## RViz2 可视化
@@ -575,14 +587,13 @@ ros2 run tf2_tools view_frames
 `map -> odom`、EKF 的 `odom -> base_link`、以及静态 `base_link -> lidar`。如果只缺点云显示，检查 `/hesai/pandar` Display 的
 `Reliability Policy` 是否为 `Best Effort`。
 
-## 双目 YOLOv8 / LiDAR 后融合独立入口
+## 双目模拟 / LiDAR 后融合（可选）
 
 ```bash
-./start_fusion_simulator.sh --rviz
-./start_fusion_simulator.sh --skip-build track_file:=track6 mission_mode:=trackdrive
+./start_simulator.sh --rviz use_detection_fusion:=true
+./start_simulator.sh --skip-build track_file:=trackdrive mission_mode:=trackdrive use_detection_fusion:=true
 ```
 
-以独立模拟相机检测框、颜色和带噪深度与 LiDAR 聚类结果后融合，仍由定位 TF 和
-cone_map_builder 逐帧建图；RViz 显示原始 `/hesai/pandar` 点云和融合锥筒地图。
-默认使用 INS/EKF，不启用真值地图快捷输入。真实驱动和 YOLOv8 推理预留，
-已实现深度适配与后融合节点。完整接口、实机接入条件及限制见 [后融合说明](docs/LATE_FUSION.md)。
+`use_detection_fusion=true` 时启动 `simulated_stereo_detections`、相机静态 TF 与
+`detection_fusion_node_cpp`，融合结果由 `cone_map_builder` 逐帧建图；默认 `false`，
+只走 LiDAR 检测链路。RViz 显示原始 `/hesai/pandar` 点云和锥筒地图，默认使用 INS/EKF。

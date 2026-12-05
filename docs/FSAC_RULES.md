@@ -46,7 +46,7 @@
 `WUTA-SIM/perception_simulation/tracks/acceleration.yaml` 使用 `+X` 由起点指向终点：
 
 - 起步参考点为 `(-0.30, 0, yaw=0)`，计时起点为 `x=0`，终点线为 `x=75`。
-- YAML 将停止区末端标为 `x=175`；`path_generator` 在 `x=0..75` 保持目标速度，在
-  `x=75..175` 按恒减速度剖面制动。
+- YAML 将停止区末端标为 `x=175`；`path_generator` 从计时线 `x=0` 到终点 `x=75`
+  保持目标速度，在 `x=75..95` 按恒减速度剖面制动，终点后 20 m 停车（满足 100 m 内）。
 - 控制器在停止区末端附近且速度低于完成阈值时发布 `/system/mission_complete=true`；
   `mission_manager` 随后进入 `FINISH`。

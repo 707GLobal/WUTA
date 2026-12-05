@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime
@@ -28,7 +29,6 @@ class Launcher(QObject):
     
     process_started = pyqtSignal(int)
     process_finished = pyqtSignal(int)
-    log_line = pyqtSignal(str, str)
     
     STATE_FILE = ".wuta_gui_state.json"
     
@@ -38,32 +38,27 @@ class Launcher(QObject):
         self.state_file = self.wuta_root / self.STATE_FILE
         self.process: Optional[subprocess.Popen] = None
         self.log_file: Optional[str] = None
+        self._command_text = ""
+        self._started_at = ""
 
     def launch(self, params: Dict[str, Any]) -> bool:
         """
         启动仿真
 
         Args:
-            params: 启动参数字典，可包含 params_file 字段指定参数配置文件
+            params: 启动参数字典（mission_mode/track_file/launch_rviz/auto_start）
 
         Returns:
             是否成功启动
         """
-        # 构建命令（包含 --params-file 参数）
         cmd = self._build_command(params)
 
-        # 创建日志文件
-        log_dir = self.wuta_root / "logs"
-        log_dir.mkdir(exist_ok=True)
-        self.log_file = str(log_dir / f"sim_{datetime.now():%Y%m%d_%H%M%S}.log")
+        # GUI 日志写入 WUTA_RUN_DIR/sim_modules/gui.log，运行目录由启动脚本输出。
+        self.log_file = None
+        self._command_text = " ".join(cmd)
+        self._started_at = datetime.now().isoformat()
 
         try:
-            # 启动进程
-            log_handle = open(self.log_file, 'w')
-            log_handle.write(f"# Command: {' '.join(cmd)}\n")
-            log_handle.write(f"# Started: {datetime.now().isoformat()}\n\n")
-            log_handle.flush()
-
             self.process = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -79,7 +74,7 @@ class Launcher(QObject):
                 "pid": self.process.pid,
                 "cmd": cmd,
                 "log_file": self.log_file,
-                "started_at": datetime.now().isoformat(),
+                "started_at": self._started_at,
                 "params": params,
                 "status": "running"
             }
@@ -91,17 +86,10 @@ class Launcher(QObject):
 
             self.process_started.emit(self.process.pid)
 
-            # 参数加载由 start_simulator.sh 通过 --params-file 自动完成
-            params_file = params.get('params_file', 'default')
-            if params_file and params_file != "default":
-                self.log_line.emit("INFO", f"参数配置将在节点启动后自动加载: {Path(params_file).name}")
-            else:
-                self.log_line.emit("INFO", "使用默认参数配置")
-
             return True
 
         except Exception as e:
-            self.log_line.emit("ERROR", f"启动失败: {str(e)}")
+            print(f"启动失败: {e}", file=sys.stderr)
             return False
     
     def _build_command(self, params: Dict[str, Any]) -> list:
@@ -111,11 +99,6 @@ class Launcher(QObject):
 
         # 跳过构建（启动页面已确保构建完成）
         cmd.append("--skip-build")
-
-        # 添加参数配置文件路径（由 start_simulator.sh 处理参数加载）
-        params_file = params.get('params_file', 'default')
-        if params_file and params_file != "default":
-            cmd.append(f"--params-file={params_file}")
 
         # 添加 launch 参数
         launch_args = self._params_to_args(params)
@@ -140,18 +123,6 @@ class Launcher(QObject):
                 track_val = Path(track_val).stem
             args.append(f"track_file:={track_val}")
         
-        # 感知模式
-        perception = params.get('perception_mode', 'simulated')
-        if perception == 'traditional':
-            args.append("use_track_truth_map:=false")
-            args.append("use_simulated_cone_colors:=false")
-        elif perception == 'simulated':
-            args.append("use_track_truth_map:=false")
-            args.append("use_simulated_cone_colors:=true")
-        elif perception == 'truth_map':
-            args.append("use_track_truth_map:=true")
-            args.append("use_simulated_cone_colors:=false")
-        
         # 定位模式
         localization = params.get('localization_mode', 'ekf')
         args.append(f"use_ground_truth_localization:={'true' if localization == 'truth' else 'false'}")
@@ -171,8 +142,7 @@ class Launcher(QObject):
         
         # 数值参数
         numeric_params = [
-            'lidar_fov_deg', 'lidar_max_range', 'trackdrive_finish_laps',
-            'startup_delay', 'wheel_base', 'max_steer_angle', 'vehicle_dt'
+            'startup_delay'
         ]
         
         for param in numeric_params:
@@ -182,29 +152,41 @@ class Launcher(QObject):
         return args
     
     def _read_logs(self):
-        """读取日志输出"""
+        """读取日志输出，并在拿到运行目录后写入 gui.log"""
         if not self.process:
             return
-        
+
         log_handle = None
-        if self.log_file:
-            try:
-                log_handle = open(self.log_file, 'a')
-            except Exception:
-                pass
-        
         try:
             for line in iter(self.process.stdout.readline, ''):
-                if line:
-                    stripped = line.strip()
-                    self.log_line.emit("INFO", stripped)
-                    if log_handle:
-                        log_handle.write(stripped + '\n')
-                        log_handle.flush()
+                if not line:
+                    continue
+                stripped = line.strip()
+
+                if log_handle is None:
+                    if stripped.startswith("WUTA_RUN_DIR="):
+                        run_dir = Path(stripped.split("=", 1)[1].strip())
+                        target = run_dir / "sim_modules" / "gui.log"
+                        try:
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            log_handle = open(target, "a", encoding="utf-8")
+                            log_handle.write(f"# Command: {self._command_text}\n")
+                            log_handle.write(f"# Started: {self._started_at}\n\n")
+                            log_handle.flush()
+                            self.log_file = str(target)
+                            state = self._load_state()
+                            if state:
+                                state["log_file"] = self.log_file
+                                self._save_state(state)
+                        except OSError:
+                            log_handle = None
+                else:
+                    log_handle.write(stripped + "\n")
+                    log_handle.flush()
         finally:
             if log_handle:
                 log_handle.close()
-        
+
         # 进程结束
         self.process.wait()
         self.process_finished.emit(self.process.returncode)

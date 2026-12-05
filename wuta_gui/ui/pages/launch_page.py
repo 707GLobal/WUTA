@@ -42,7 +42,6 @@ class LaunchPage(QWidget):
     def set_wuta_root(self, path: str):
         self.wuta_root = Path(path)
         self._load_tracks()
-        self._load_params_files()
 
     def _setup_ui(self):
         # 主布局
@@ -76,10 +75,6 @@ class LaunchPage(QWidget):
         # 赛道选择
         track_group = self._create_track_group()
         layout.addWidget(track_group)
-
-        # 参数配置选择
-        params_group = self._create_params_group()
-        layout.addWidget(params_group)
 
         # 选项区域
         options_group = self._create_options_group()
@@ -164,67 +159,6 @@ class LaunchPage(QWidget):
 
         return group
 
-    def _create_params_group(self) -> QGroupBox:
-        group = QGroupBox("参数配置")
-        group.setStyleSheet(groupbox_style())
-
-        layout = QHBoxLayout(group)
-        layout.setSpacing(12)
-
-        params_label = QLabel("参数文件:")
-        params_label.setFont(font(FONT_NORMAL))
-        params_label.setStyleSheet(f"color: {COLORS['text_primary']};")
-        layout.addWidget(params_label)
-
-        self.params_combo = QComboBox()
-        self.params_combo.setMinimumWidth(240)
-        self.params_combo.setStyleSheet(combo_style())
-        layout.addWidget(self.params_combo)
-
-        refresh_params_btn = QPushButton("刷新")
-        refresh_params_btn.setFixedWidth(70)
-        refresh_params_btn.setStyleSheet(button_style('default'))
-        refresh_params_btn.clicked.connect(self._load_params_files)
-        layout.addWidget(refresh_params_btn)
-
-        layout.addStretch()
-
-        return group
-
-    def _load_params_files(self):
-        """加载可用参数配置文件"""
-        self.params_combo.clear()
-
-        if self.wuta_root is None:
-            self.params_combo.addItem("默认配置", "default")
-            return
-
-        params_dir = self.wuta_root / "wuta_gui" / "params"
-
-        if not params_dir.exists():
-            self.params_combo.addItem("默认配置", "default")
-            return
-
-        # 查找所有 YAML 参数文件
-        param_files = sorted(params_dir.glob("*.yaml"))
-
-        if not param_files:
-            self.params_combo.addItem("默认配置", "default")
-            return
-
-        # 默认参数文件名
-        default_file = "default_params.yaml"
-        default_index = 0
-
-        for i, param_path in enumerate(param_files):
-            display_name = param_path.stem
-            self.params_combo.addItem(display_name, str(param_path))
-            if param_path.name == default_file:
-                default_index = i
-
-        # 默认选中 default_params.yaml
-        self.params_combo.setCurrentIndex(default_index)
-
     def _load_tracks(self):
         """加载可用赛道文件"""
         self.track_combo.clear()
@@ -300,23 +234,27 @@ class LaunchPage(QWidget):
         group = QGroupBox("启动选项")
         group.setStyleSheet(groupbox_style())
 
-        layout = QHBoxLayout(group)
-        layout.setSpacing(16)
+        outer = QVBoxLayout(group)
+        outer.setSpacing(6)
+
+        row = QHBoxLayout()
+        row.setSpacing(16)
 
         # RViz 选项（默认启用）
         self.rviz_check = QCheckBox("启动 RViz 可视化")
         self.rviz_check.setStyleSheet(radio_check_style())
         self.rviz_check.setChecked(True)
-        layout.addWidget(self.rviz_check)
+        row.addWidget(self.rviz_check)
 
         # 自动发车选项（默认启用）
         self.auto_start_check = QCheckBox("自动发车")
         self.auto_start_check.setStyleSheet(radio_check_style())
         self.auto_start_check.setChecked(True)
         self.auto_start_check.toggled.connect(self._on_auto_start_toggled)
-        layout.addWidget(self.auto_start_check)
+        row.addWidget(self.auto_start_check)
 
-        layout.addStretch()
+        row.addStretch()
+        outer.addLayout(row)
 
         return group
 
@@ -366,6 +304,16 @@ class LaunchPage(QWidget):
         self.emergency_button.clicked.connect(self._on_emergency_clicked)
         layout.addWidget(self.emergency_button)
 
+        # 传感器失效按钮：模拟 FSD→VCU 的 0x301 心跳丢失
+        self.sensor_failure_button = QPushButton("⚠ 传感器失效")
+        self.sensor_failure_button.setMinimumHeight(44)
+        self.sensor_failure_button.setFont(font(FONT_LARGE, bold=True))
+        self.sensor_failure_button.setStyleSheet(button_style('warning'))
+        self.sensor_failure_button.clicked.connect(
+            self._on_sensor_failure_clicked
+        )
+        layout.addWidget(self.sensor_failure_button)
+
         layout.addStretch()
 
         return group
@@ -379,15 +327,9 @@ class LaunchPage(QWidget):
         if track_file is None:
             track_file = "default"
 
-        # 获取选中的参数配置文件
-        params_file = self.params_combo.currentData() if hasattr(self, 'params_combo') else "default"
-        if params_file is None:
-            params_file = "default"
-
         params = {
             "mission_mode": mode,
             "track_file": track_file,
-            "params_file": params_file,
             "launch_rviz": self.rviz_check.isChecked(),
             "auto_start": self.auto_start_check.isChecked(),
         }
@@ -450,6 +392,26 @@ class LaunchPage(QWidget):
             # 不停止仿真进程，仅让车辆制动
             if main_window:
                 main_window._set_bottom("🛑 急停已触发，车辆已制动", 'danger')
+
+    def _on_sensor_failure_clicked(self):
+        """注入传感器失效：模拟 0x301 心跳丢失，检测是否触发急停。"""
+        reply = QMessageBox.warning(
+            self,
+            "传感器失效",
+            "将模拟 FSD→VCU 的 0x301 心跳丢失，\n用于检测是否能触发急停。确定注入吗？",
+            QMessageBox.Yes | QMessageBox.No
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        main_window = self._find_main_window()
+        if main_window and hasattr(main_window, 'system_subscriber'):
+            if not main_window._ensure_ros_ready():
+                return
+            main_window.system_subscriber.publish_can_res_command(18)
+            main_window._set_bottom(
+                "已注入传感器失效（模拟 0x301 心跳丢失）", 'danger'
+            )
 
     def _find_main_window(self):
         """查找主窗口"""

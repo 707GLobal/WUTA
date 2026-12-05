@@ -21,21 +21,29 @@ class SystemSubscriber(QObject):
         self.node = None
         self._timer = None
         self._available = False
+        self._start_pub = None
+        self._emergency_pub = None
+        self._can_res_pub = None
 
         # 延迟导入 ROS 消息（可能失败）
         try:
             import rclpy
             from rclpy.node import Node
+            from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
             from nav_msgs.msg import Odometry
-            from std_msgs.msg import Bool, Float64, UInt32
+            from std_msgs.msg import Bool, Float64, UInt32, UInt8
             from wuta_msgs.msg import MissionState
             self._ros_imports = {
+                'QoSProfile': QoSProfile,
+                'DurabilityPolicy': DurabilityPolicy,
+                'ReliabilityPolicy': ReliabilityPolicy,
                 'rclpy': rclpy,
                 'Node': Node,
                 'Odometry': Odometry,
                 'Bool': Bool,
                 'Float64': Float64,
                 'UInt32': UInt32,
+                'UInt8': UInt8,
                 'MissionState': MissionState,
             }
             self._available = True
@@ -58,6 +66,7 @@ class SystemSubscriber(QObject):
         Bool = self._ros_imports['Bool']
         Float64 = self._ros_imports['Float64']
         UInt32 = self._ros_imports['UInt32']
+        UInt8 = self._ros_imports['UInt8']
         MissionState = self._ros_imports['MissionState']
 
         # GUI 进程内初始化 rclpy（仅一次），否则 Node 构造会抛 NotInitializedException。
@@ -69,7 +78,19 @@ class SystemSubscriber(QObject):
 
         # 创建发布者
         self._start_pub = self.node.create_publisher(Bool, "/system/start_command", 10)
-        self._emergency_pub = self.node.create_publisher(Bool, "/system/emergency", 10)
+        # mission_manager/can_interface 的 /system/emergency 订阅使用 reliable + transient_local，
+        # 必须匹配 QoS，否则 DDS 会因 durability 不兼容而丢弃急停消息。
+        emergency_qos = self._ros_imports['QoSProfile'](
+            depth=1,
+            reliability=self._ros_imports['ReliabilityPolicy'].RELIABLE,
+            durability=self._ros_imports['DurabilityPolicy'].TRANSIENT_LOCAL,
+        )
+        self._emergency_pub = self.node.create_publisher(
+            Bool, "/system/emergency", emergency_qos
+        )
+        self._can_res_pub = self.node.create_publisher(
+            UInt8, "/sim/can_res_command", 10
+        )
 
         # 创建订阅
         self.node.create_subscription(
@@ -144,6 +165,17 @@ class SystemSubscriber(QObject):
             self._emergency_pub.publish(msg)
             self._spin()
 
+    def publish_can_res_command(self, value: int):
+        """发布 RES 命令（16 急停、17 上线、18 传感器失效、19 GO）。"""
+        if not self._available or not self._can_res_pub:
+            return
+
+        msg = self._ros_imports['UInt8']()
+        msg.data = int(value)
+        for _ in range(5):
+            self._can_res_pub.publish(msg)
+            self._spin()
+
     def stop(self):
         """停止订阅"""
         if self._timer:
@@ -152,6 +184,9 @@ class SystemSubscriber(QObject):
         if self.node:
             self.node.destroy_node()
             self.node = None
+        self._start_pub = None
+        self._emergency_pub = None
+        self._can_res_pub = None
         if self._available:
             rclpy = self._ros_imports['rclpy']
             if rclpy.ok():

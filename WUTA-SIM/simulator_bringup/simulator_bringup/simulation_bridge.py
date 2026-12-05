@@ -21,12 +21,13 @@ class SimulationBridge(Node):
 
         self.declare_parameter("ground_truth_topic", "/sim/ground_truth")
         self.declare_parameter("publish_start_command", True)
+        self.declare_parameter("publish_mission_mode_cmd", True)
+        self.declare_parameter("publish_emergency", True)
         self.declare_parameter("publish_truth_localization", False)
         self.declare_parameter("manual_ready", False)
         self.declare_parameter("map_frame", "map")
         self.declare_parameter("base_frame", "base_link")
         self.declare_parameter("timing_min_lap_duration", 1.0)
-        self.declare_parameter("trackdrive_finish_laps", 3)
         self.declare_parameter("mission_mode_cmd", "trackdrive")
 
         ground_truth_topic = str(
@@ -34,6 +35,12 @@ class SimulationBridge(Node):
         )
         self.publish_start_command = bool(
             self.get_parameter("publish_start_command").value
+        )
+        self.publish_mission_mode_cmd = bool(
+            self.get_parameter("publish_mission_mode_cmd").value
+        )
+        self.publish_emergency = bool(
+            self.get_parameter("publish_emergency").value
         )
         self.publish_truth_localization = bool(
             self.get_parameter("publish_truth_localization").value
@@ -45,9 +52,6 @@ class SimulationBridge(Node):
         self.base_frame = str(self.get_parameter("base_frame").value)
         self.timing_min_lap_duration = float(
             self.get_parameter("timing_min_lap_duration").value
-        )
-        self.trackdrive_finish_laps = max(
-            1, int(self.get_parameter("trackdrive_finish_laps").value)
         )
         self.mission_mode_cmd = str(
             self.get_parameter("mission_mode_cmd").value
@@ -357,13 +361,12 @@ class SimulationBridge(Node):
             self.completed_laps += 1
         if is_trackdrive:
             self.get_logger().info(
-                "Lap complete: %.3f s (start x=%.3f m, finish x=%.3f m, laps=%d/%d)"
+                "Lap complete: %.3f s (start x=%.3f m, finish x=%.3f m, laps=%d)"
                 % (
                     lap_time_s,
                     start_x,
                     finish_x,
                     self.completed_laps,
-                    self.trackdrive_finish_laps,
                 )
             )
         else:
@@ -412,17 +415,19 @@ class SimulationBridge(Node):
         # command until it has entered a run state. Do not keep sending it in
         # EXPLORE/MAPPING_DONE/RACE/FINISH, where it only creates warnings.
         current = self.latest_mission_state
-        if current is None or current.state in (
-            MissionState.IDLE,
-            MissionState.READY,
-        ):
+        if self.publish_mission_mode_cmd and (
+                current is None or current.state in (
+                    MissionState.IDLE,
+                    MissionState.READY,
+                )):
             mode_cmd = String()
             mode_cmd.data = self.mission_mode_cmd
             self.mission_mode_cmd_pub.publish(mode_cmd)
 
-        emergency = Bool()
-        emergency.data = False
-        self.emergency_pub.publish(emergency)
+        if self.publish_emergency:
+            emergency = Bool()
+            emergency.data = False
+            self.emergency_pub.publish(emergency)
 
         inspection_trigger = Bool()
         inspection_trigger.data = False

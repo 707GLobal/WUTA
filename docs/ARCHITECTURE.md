@@ -10,10 +10,10 @@ WUTA 是面向 Formula Student Driverless 赛道的 ROS 2 系统。当前代码�
 自行车模型、赛道 YAML 与合成 LiDAR 为输入的闭环仿真：点云经锥筒检测、锥筒地图、
 边界/中心线、路径生成与 Pure Pursuit 控制后，重新驱动车辆模型。
 
-INS 模拟器已作为默认 submodule 组件接入：它将真值加噪后发布 `/cg410/odometry`。
+INS 模拟器已作为默认 submodule 组件接入：它将真值加噪后发布 `/chcnav/odometry`。
 默认 bringup 同时启动 KISS-ICP、robot_localization EKF 与 localization_manager：KISS
 处理 `/hesai/pandar` 并保留 `/kiss/odometry` 供诊断和地图保存；EKF 默认只融合
-`/cg410/odometry` 的绝对位姿、纵向速度和 yaw rate，再由 localization_manager 统一发布
+`/chcnav/odometry` 的绝对位姿、纵向速度和 yaw rate，再由 localization_manager 统一发布
 `/localization/pose`。显式启用 `fuse_kiss_odometry` 时，KISS 增量会先经过一致性检查，且只以
 速度/yaw rate 进入 EKF。NDT 组件仍不在默认 bringup。
 
@@ -31,7 +31,6 @@ INS 模拟器已作为默认 submodule 组件接入：它将真值加噪后发�
 ```mermaid
 graph TD
   VM[vehicle_model] -->|/sim/ground_truth| LS[lidar_simulator]
-  VM -->|/sim/ground_truth| CAN[can_simulator]
   VM -->|/sim/ground_truth| SB[simulation_bridge]
   VM -->|/sim/ground_truth| INS[ins_simulator]
   LS -->|/hesai/pandar| LD[lidar_detection_node]
@@ -40,7 +39,7 @@ graph TD
   VM -->|timestamped pose| SCC[simulated_cone_colorizer]
   KISS -->|/kiss/odometry| KS[kiss_odom_sanitizer_node optional]
   KS -->|/kiss/odometry_sanitized velocity| EKF[ekf_node]
-  INS -->|/cg410/odometry| EKF
+  INS -->|/chcnav/odometry| EKF
   EKF -->|/odometry/filtered| LM[localization_manager]
   LM -->|/localization/pose| CMB[cone_map_builder]
   LM -->|/localization/pose| BD[boundary_detector_node]
@@ -53,8 +52,9 @@ graph TD
   SCC -->|/perception/lidar/cones with truth color| CMB
   LD -->|/perception/lidar/cones, normal mode| CMB
   CMB -->|/mapping/cone_map| BD
-  SB -->|/system/lidar_ready, /system/start_command| MM[mission_manager_node]
-  SB -->|/system/mission_mode_cmd, /system/emergency, /system/inspection_trigger| MM
+  SB -->|/system/lidar_ready, /system/start_command (non-CAN)| MM[mission_manager_node]
+  SB -->|/system/mission_mode_cmd (non-CAN), /system/emergency, /system/inspection_trigger| MM
+  CI[can_interface] -->|/system/start_command, /system/mission_mode_cmd (CAN)| MM
   LM -->|/system/localization_ready| MM
   LM -->|/system/localization_confidence, /localization/pose| MM
   MM -->|/system/mission_state| BD
@@ -64,9 +64,12 @@ graph TD
   MM -->|/system/lap_count| PG
   MM -->|/system/mission_state| PG
   PG -->|/planning/final_waypoints| CTRL[controller_node]
-  CAN -->|/localization/velocity| CTRL
+  INS -->|/chcnav/velocity| CTRL
   MM -->|/system/mission_state| CTRL
-  CTRL -->|/control/command| VM
+  CTRL -->|/control/command| CI
+  CI -->|0x210 over vcan0| CAN[can_simulator]
+  CAN -->|0x211/0x501/0x1E4 over vcan0| CI
+  CAN -->|/sim/can_control_command| VM
   CTRL -->|command stamp| SB
   CTRL -->|/system/mission_complete| MM
   TFSTATICMAP[static_transform_publisher] -->|map -> odom TF| RVIZ
@@ -82,10 +85,10 @@ graph TD
 
 | Node（可执行名） | Package | 默认 bringup | 职责；主要输入 → 输出 |
 | --- | --- | --- | --- |
-| `vehicle_model` | `vehicle_model` | 是 | 自行车模型；`/control/command` → `/sim/ground_truth` |
-| `can_simulator` | `can_simulator` | 是 | 从仿真里程计复制速度；`/sim/ground_truth` → `/localization/velocity` |
-| `can_interface` | `can_interface`（FSD 源码预留目录） | 否，且当前不可编译 | 规划中的实车 VCU/CAN 适配；目标是 CAN → 任务控制/车速、MissionState/车检结果 → CAN；当前没有 `package.xml`/`CMakeLists.txt`，不能视作运行节点 |
-| `ins_simulator` | `ins_simulator` submodule | 是（`launch_ins=true` 且未启用真值定位） | 真值加噪的 CG-410 适配；`/sim/ground_truth` → `/cg410/odometry` |
+| `vehicle_model` | `vehicle_model` | 是 | 自行车模型；只订阅 `/sim/can_control_command` → `/sim/ground_truth` |
+| `can_simulator` | `can_simulator` | 是 | 严格 VCU 模拟，`vcan0` 收发 `0x210/0x301/0x501/0x211/0x1E4`；`0x210` → `/sim/can_control_command`；`0x301` 超时发 `0x1E4=0x10` |
+| `can_interface` | `can_interface` | 是（`can.device:=vcan0`） | CAN ↔ ROS 适配：`/control/command` → `0x210`、`0x301` 心跳；解析 `0x501/0x211/0x1E4` 为 `/system/mission_mode_cmd`、start 与 emergency；仿真关闭 `go_gate` 与 `mode_cache` |
+| `ins_simulator` | `ins_simulator` submodule | 是（`launch_ins=true` 且未启用真值定位） | 真值加噪的 CG-410 适配；`/sim/ground_truth` → `/chcnav/odometry`、`/chcnav/velocity`、`/chcnav/gnss_status` |
 | `lidar_simulator` | `lidar_sim` | 是 | YAML 赛道/车辆位姿生成点云与真值 marker；`/sim/ground_truth` → `/hesai/pandar`、`/sim/lidar/*` |
 | `track_truth_map_publisher` | `simulator_bringup` | 仅 `launch_fsd=true` 且 `use_track_truth_map=true` | 将 YAML 锥桶坐标和正确颜色转换为 `/mapping/cone_map`，模拟相机提供可靠颜色；正式首圈完成后置 `is_closed=true`，但不发布 YAML 中心线 |
 | `simulated_cone_colorizer` | `simulator_bringup` | 仅 `launch_fsd=true`、`use_track_truth_map=false` 且 `use_simulated_cone_colors=true` | 按检测时间戳和真值位姿匹配 YAML 锥桶，只把正确颜色赋给 LiDAR 检测；不发布坐标、地图或中心线 |
@@ -108,43 +111,28 @@ graph TD
 并保留 Python `stereo_detection_adapter` 作为备用；
 `detection_fusion` 提供 C++ `detection_fusion_node_cpp`（投影/三维一对一关联及位置/颜色融合），
 并保留 Python `detection_fusion_node` 作为备用。
-它们通过独立融合入口启用；`camera_detection` 提供 C++ TensorRT 的
+它们通过 `use_detection_fusion=true` 启用；`camera_detection` 提供 C++ TensorRT 的
 `lwdetr_tensorrt_node` 用于 LW-DETR；默认 YOLO 由 Python `yolov8_node` 使用 TensorRT，
-也支持 PT、ONNX。实机入口已接入外部 ZED 2i 和 M1 驱动。
-`simulator_bringup` 的 `simulated_stereo_detections` 在该入口模拟相机观测。
-详细架构、消息与限制见 [后融合说明](LATE_FUSION.md)。
-实机红锥/橙锥调试使用原始点云到达即执行的相机引导局部聚类旁路；
-分别筛选 RED=0 / ORANGE=3，失败时使用正常融合中同色锥桶，发布当前帧标记并清除旧标记。
-两个模式互斥并停用累积式地图节点，参数和测量记录见
-[实地调试说明](../WUTA-FSD/ros2_ws/src/perception/config/README.md)。
+也支持 PT、ONNX。`simulator_bringup` 的 `simulated_stereo_detections` 模拟相机观测。
 `kiss_icp_wrapper` 提供上述可选 sanitizer。
 
-仿真中 `simulation_bridge` 充当临时 VCU 输入源：它周期发布 mission mode、GO/start、
-`emergency=false` 与 `inspection_trigger=false` 给 `mission_manager`。实车应由 CAN 接口替换这组
-输入；`can_interface` 目前仅保留源码与配置草案，尚未进入编译或 launch。
+仿真中 `simulation_bridge` 负责就绪、计时与延迟；出发/模式/急停由
+`can_simulator` + `can_interface` 提供 0x210/0x501/0x211/0x1E4 链路，bridge 不发布这三类输入。
 
 ## 4. Hardware / Simulation Architecture
 
 当前默认路径是软件仿真，而非真实硬件驱动：
 
-- 车辆：`vehicle_model` 的运动学自行车模型，轴距默认 1.53 m；
+- 车辆：`vehicle_model` 的运动学自行车模型，轴距默认 1.614 m；
 - LiDAR：`lidar_simulator` 读取 `tracks/*.yaml`，以 `lidar` frame 发布合成点云；
-- 速度反馈：`can_simulator` 从真值里程计生成 `TwistStamped`；
+- 速度反馈：`ins_simulator` 发布 `/chcnav/velocity`；`can_simulator` 解码 0x210；
 - TF：bringup 发布静态 `map -> odom`（仿真中两者同原点）与 `base_link -> lidar`（z=1 m）；
   EKF 发布动态 `odom -> base_link`，因此完整链为 `map -> odom -> base_link -> lidar`；
 - `ins_simulator`、KISS-ICP 与 EKF 均默认启动，但默认定位解由 INS 输入约束；KISS 输出用于诊断，
   仅在显式启用 sanitizer 后以速度约束参与 EKF。真实 CG-410 驱动仍需替换 INS 子模块。
   `mission_manager` 的 CAN 车检发送仍是 TODO。
 
-独立实机感知入口为 `./start_simulator.sh --hardware --skip-build --rviz`，不启动车辆
-模型、仿真传感器或规划控制。ZED 提供图像、注册深度及定位 TF；M1 发布真实
-`/rslidar_points`。数据流为 GPU YOLO → 双目适配 → 雷达/相机后融合 → 锥桶地图。
-融合还订阅同帧原始点云，为未匹配相机框进行点云裁剪、深度分层和局部聚类；默认过滤
-未匹配雷达目标。RViz 只显示点云和地图，叠框图像在独立窗口显示。
-三个根目录启动入口均会在实际启动前停止旧 WUTA launch 及子进程。
-2026-10-02 自动回归已验证颜色确认和红左/蓝右规划；9 月历史现场记录曾出现
-BLUE 单帧输出而地图仍为 UNKNOWN，新版本现场验收仍需完成，详见
-[实机开发与验收记录](HARDWARE_FUSION.md)。
+当前仅保留仿真入口；`--hardware` 实机入口、ZED 2i/M1 驱动接入和硬件调试旁路已移除。
 
 ### 锥桶颜色在各层的约定
 

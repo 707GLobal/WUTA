@@ -56,18 +56,11 @@ FSD 建图链路。
 将检测中心变换到 `map`，与 YAML 锥桶做距离门控匹配后仅复制颜色，再交给
 `ConeMapBuilder`。builder 在该模式下关闭左右位置颜色启发式，但仍独立负责坐标估计、
 命中融合、去重和闭环；因此该模式可评价建图几何，不等同于 `use_track_truth_map` 的
-完整 ConeMap 快捷输入。独立后融合模式实机默认使用 C++ 双目深度适配与后融合节点，
-输出 `/perception/fused/cones` 接入现有建图；原 Python 节点可通过启动参数切回。
-实机已接入 ZED 2i/M1 外部驱动，默认使用 `yolov8sp2-int8.engine`，以
-1280x768 张量推理，red/yellow/blue 原始类别编号 0/1/2 直接对应 FSD 红/黄/蓝。选择 LW-DETR engine
-时会由 C++ `lwdetr_tensorrt_node` 处理；原 Python `yolov8_node` 保留供 YOLO 使用。
-实机地面 RANSAC 法向限制为雷达 Z 轴 5° 内；未匹配相机框可从同帧原始点云裁剪并按
-注册深度 ±0.4 m 分层，以 0.05 m 体素和 0.15 m 连通距离补充几何合格的真实点簇。
-实机仅发布匹配框的目标，颜色概率门限 0.6；地图至少累计三次颜色支持且占有效颜色票
-70% 才确认颜色，不要求三次连续。位置融合在实机保持关闭。
-详见 [后融合设计与入口](LATE_FUSION.md)，包含时间补偿、关联与颜色确认以及实现限制。
-实地门限与红锥/橙锥当前帧调试说明集中在
-[perception/config](../WUTA-FSD/ros2_ws/src/perception/config/README.md)。
+完整 ConeMap 快捷输入。独立后融合模式由 `use_detection_fusion=true` 开启（默认 false），使用 C++ 双目深度适配与
+后融合节点，输出 `/perception/fused/cones` 接入现有建图；模拟输入由
+`simulated_stereo_detections` 提供，原 Python 节点可通过启动参数切回。
+颜色概率门限 0.6；地图至少累计三次颜色支持且占有效颜色票 70% 才确认颜色，不要求连续。
+实机传感器驱动、`yolov8sp2-int8.engine` 现场入口和红/橙锥当前帧调试脚本已在本阶段移除。
 
 ### 2.3 规划与控制
 
@@ -101,7 +94,7 @@ Skidpad 按 `skidpad_start_*` 固定 map 参考生成：右环顺时针
 ### 2.4 定位模式
 
 `ins_simulator` 默认以 20 Hz 缓存 `/sim/ground_truth`，向位置、yaw、速度和角速度注入
-可配置高斯噪声及协方差，再发布 `/cg410/odometry`。KISS-ICP 将 `/hesai/pandar` 注册为
+可配置高斯噪声及协方差，再发布 `/chcnav/odometry`。KISS-ICP 将 `/hesai/pandar` 注册为
 `/kiss/odometry`；其 `lidar_odom_frame=odom` 且不发布 TF。仿真默认
 `fuse_kiss_odometry=false`：EKF 使用 CG-410 INS 的绝对位置、航向、纵向速度和 yaw rate，
 KISS 持续运行并为诊断及 map_saver 提供数据，但其全局位姿不进入 EKF。
@@ -142,9 +135,10 @@ TF 假设。
 `/system/mission_complete`。`manual_ready:=true` 时，bridge 以 RViz
 `/clicked_point` 锁存人工 ready，供调试状态机。
 
-FSD 的 `ros2_ws/src/system/can_interface/` 是实车 CAN/VCU 适配预留源码：其接口约定为 CAN
-输入发布任务控制与车速、订阅任务状态/车检结果回传 CAN。该目录当前缺少 ROS package 构建文件，
-默认 bringup 不编译、不启动；文档中的实车 CAN 输入均为待实现，不可当作已有硬件能力。
+FSD 的 `ros2_ws/src/system/can_interface/` 是 CAN/VCU 适配包：订阅任务状态与车检结果回传
+CAN，发布 CAN 输入对应的任务控制与车速。仿真默认启用，`simulator.launch.py` 同时启动
+`can_simulator` 与 `can_interface`；CAN 是唯一控制链路；报文、状态迁移与门控见
+[SIM 适配工作](SIM适配工作.md) 第 5 节。
 
 ### 2.6 仿真赛项指标
 

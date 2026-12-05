@@ -15,7 +15,6 @@ _wuta_is_managed_launch() {
     command_line="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
     case "${command_line}" in
         *"ros2 launch simulator_bringup simulator.launch.py"* | \
-        *"ros2 launch simulator_bringup fusion_simulator.launch.py"* | \
         *"ros2 launch detection_fusion fusion_hardware.launch.py"*) return 0 ;;
         *) return 1 ;;
     esac
@@ -26,7 +25,6 @@ _wuta_managed_launch_pids() {
     while read -r pid command_line; do
         case "${command_line}" in
             *"ros2 launch simulator_bringup simulator.launch.py"* | \
-            *"ros2 launch simulator_bringup fusion_simulator.launch.py"* | \
             *"ros2 launch detection_fusion fusion_hardware.launch.py"*)
                 [[ "${pid}" != "$$" ]] && printf '%s\n' "${pid}"
                 ;;

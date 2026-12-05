@@ -5,17 +5,15 @@ composes their launch files and starts the optional WUTA-FSD Level A pipeline
 after its simulated inputs are available.
 """
 
-import os
+from pathlib import Path
 
-try:
-    import yaml
-except ImportError:  # pragma: no cover
-    yaml = None
-
+import yaml
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
     IncludeLaunchDescription,
+    OpaqueFunction,
     TimerAction,
 )
 from launch.conditions import IfCondition
@@ -34,41 +32,9 @@ def _delayed(period, *actions):
     return TimerAction(period=period, actions=list(actions))
 
 
-def _load_user_parameters():
-    """Read user node parameters injected by start_simulator.sh.
-
-    The file layout is the GUI params format:
-      parameters:
-        node_name:
-          param: value
-    """
-    params_file = os.environ.get("WUTA_PARAMS_FILE", "")
-    if not params_file or not os.path.isfile(params_file) or yaml is None:
-        return {}
-    try:
-        with open(params_file, encoding="utf-8") as stream:
-            config = yaml.safe_load(stream)
-    except Exception:
-        return {}
-    if not isinstance(config, dict):
-        return {}
-    node_params = config.get("parameters", {})
-    return node_params if isinstance(node_params, dict) else {}
-
-
-_USER_PARAMS = _load_user_parameters()
-
-
-def _with_user_parameters(parameters, node_name):
-    """Append the user parameters for node_name when present."""
-    user_params = _USER_PARAMS.get(node_name)
-    if isinstance(user_params, dict) and user_params:
-        parameters.append(user_params)
-    return parameters
-
-
 def generate_launch_description():
     delay = LaunchConfiguration("startup_delay")
+    bringup_config = LaunchConfiguration("bringup_config")
     launch_fsd = IfCondition(LaunchConfiguration("launch_fsd"))
     fsd_with_perception = IfCondition(
         PythonExpression([
@@ -103,10 +69,45 @@ def generate_launch_description():
         LaunchConfiguration("use_detection_fusion"), "' == 'true'",
     ]))
     fusion = Node(
-        package="detection_fusion", executable="detection_fusion_node",
-        parameters=[PathJoinSubstitution([
-            FindPackageShare("detection_fusion"), "config", "fusion.yaml"])],
+        package="detection_fusion", executable="detection_fusion_node_cpp",
+        parameters=[
+            PathJoinSubstitution([
+                FindPackageShare("detection_fusion"), "config", "fusion.yaml"]),
+            {
+                "pointcloud_topic": "/hesai/pandar",
+                "fixed_frame": "odom",
+                "guided_clustering": False,
+                "fuse_positions": False,
+                "publish_unmatched_lidar": False,
+                "min_color_probability": 0.6,
+            },
+        ],
         output="screen", condition=fsd_with_fusion)
+
+    simulated_camera = Node(
+        package="simulator_bringup",
+        executable="simulated_stereo_detections",
+        name="simulated_stereo_detections",
+        parameters=[
+            bringup_config,
+            {"track_file": LaunchConfiguration("track_file")},
+        ],
+        output="screen",
+        condition=fsd_with_fusion,
+    )
+    sim_camera_tf = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        name="sim_camera_extrinsics",
+        arguments=[
+            "--x", "0", "--y", "0", "--z", "0.5",
+            "--qx", "-0.5", "--qy", "0.5", "--qz", "-0.5", "--qw", "0.5",
+            "--frame-id", "base_link",
+            "--child-frame-id", "sim_camera_left_optical_frame",
+        ],
+        output="screen",
+        condition=fsd_with_fusion,
+    )
 
     vehicle_share = FindPackageShare("vehicle_model")
     can_share = FindPackageShare("can_simulator")
@@ -116,40 +117,46 @@ def generate_launch_description():
     default_track = PathJoinSubstitution(
         [lidar_share, "tracks", "trackdrive.yaml"]
     )
-    vehicle_start_x = PythonExpression(
-        [
-            "'-15.0' if '", LaunchConfiguration("mission_mode"),
-            "' == 'skidpad' and '", LaunchConfiguration("start_x"),
-            "' == 'auto' else ('-0.3' if '", LaunchConfiguration("mission_mode"),
-            "' == 'acceleration' and '", LaunchConfiguration("start_x"),
-            "' == 'auto' else ('0.0' if '", LaunchConfiguration("start_x"),
-            "' == 'auto' else '", LaunchConfiguration("start_x"), "'))",
-        ]
-    )
-
     # Stage 1: the source of truth.  vehicle_model depends at build/runtime on
-    # autoware_msgs from WUTA-FSD and publishes /sim/ground_truth.
-    vehicle_launch_arguments = {
-        "wheel_base": LaunchConfiguration("wheel_base"),
-        "max_steer_angle": LaunchConfiguration("max_steer_angle"),
-        "dt": LaunchConfiguration("vehicle_dt"),
-        "start_x": vehicle_start_x,
-        "start_y": LaunchConfiguration("start_y"),
-        "start_yaw": LaunchConfiguration("start_yaw"),
-    }
-    # 用户参数（GUI 保存的 YAML）透传给 vehicle_model 子 launch
-    vehicle_user_params = _USER_PARAMS.get("vehicle_model")
-    if isinstance(vehicle_user_params, dict) and vehicle_user_params:
-        vehicle_launch_arguments.update(
-            {k: str(v) for k, v in vehicle_user_params.items()})
-    vehicle = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            PathJoinSubstitution(
-                [vehicle_share, "launch", "vehicle_model.launch.py"]
+    # autoware_msgs from WUTA-FSD and publishes /sim/ground_truth.  Its spawn
+    # pose comes from the selected track YAML so every mission stays aligned
+    # with the track coordinate frame.
+    def _vehicle_include(context):
+        raw_track = LaunchConfiguration("track_file").perform(context).strip()
+        if not raw_track:
+            raw_track = "trackdrive"
+        track_path = Path(raw_track)
+        if not track_path.is_absolute():
+            track_name = track_path.name
+            if not track_name.endswith((".yaml", ".yml")):
+                track_name += ".yaml"
+            track_path = (
+                Path(get_package_share_directory("lidar_sim"))
+                / "tracks"
+                / track_name
             )
-        ),
-        launch_arguments=vehicle_launch_arguments.items(),
-    )
+        with track_path.open("r", encoding="utf-8") as stream:
+            track_data = yaml.safe_load(stream) or {}
+        start_pose = (track_data.get("track") or {}).get("start_pose")
+        if start_pose is None:
+            raise RuntimeError(
+                f"track YAML {track_path} is missing track.start_pose"
+            )
+        return [IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                PathJoinSubstitution(
+                    [vehicle_share, "launch", "vehicle_model.launch.py"]
+                )
+            ),
+            launch_arguments={
+                "config_file": LaunchConfiguration("vehicle_config"),
+                "start_x": f"{float(start_pose.get('x', 0.0)):.6f}",
+                "start_y": f"{float(start_pose.get('y', 0.0)):.6f}",
+                "start_yaw": f"{float(start_pose.get('yaw', 0.0)):.6f}",
+            }.items(),
+        )]
+
+    vehicle = OpaqueFunction(function=_vehicle_include)
 
     # Stage 2: all currently implemented sensors/feedback depend on ground
     # truth, so they are started only after the vehicle process has had time to
@@ -159,7 +166,30 @@ def generate_launch_description():
             PathJoinSubstitution(
                 [can_share, "launch", "can_simulator.launch.py"]
             )
-        )
+        ),
+        launch_arguments={
+            "config_file": LaunchConfiguration("can_config"),
+        }.items(),
+    )
+    can_interface = Node(
+        package="can_interface",
+        executable="can_interface_node",
+        name="can_interface",
+        parameters=[
+            PathJoinSubstitution(
+                [
+                    FindPackageShare("can_interface"),
+                    "config",
+                    "can_interface.yaml",
+                ]
+            ),
+            {
+                "can.device": LaunchConfiguration("can_device"),
+                "mode_cache.enabled": False,
+                "go_gate.enabled": False,
+            },
+        ],
+        output="screen",
     )
     lidar = Node(
         package="lidar_sim",
@@ -167,26 +197,8 @@ def generate_launch_description():
         name="lidar_simulator",
         output="screen",
         parameters=[
-            PathJoinSubstitution(
-                [lidar_share, "config", "lidar_simulator.yaml"]
-            ),
-            {
-                "track_file": LaunchConfiguration("track_file"),
-                "fov_deg": ParameterValue(
-                    LaunchConfiguration("lidar_fov_deg"), value_type=float
-                ),
-                "max_range": ParameterValue(
-                    LaunchConfiguration("lidar_max_range"), value_type=float
-                ),
-                "enable_occlusion": ParameterValue(
-                    LaunchConfiguration("lidar_enable_occlusion"),
-                    value_type=bool,
-                ),
-                "show_track_labels": ParameterValue(
-                    LaunchConfiguration("lidar_show_track_labels"),
-                    value_type=bool,
-                ),
-            },
+            LaunchConfiguration("lidar_config"),
+            {"track_file": LaunchConfiguration("track_file")},
         ],
     )
 
@@ -198,6 +210,9 @@ def generate_launch_description():
                 [ins_share, "launch", "ins_simulator.launch.py"]
             )
         ),
+        launch_arguments={
+            "config_file": LaunchConfiguration("ins_config"),
+        }.items(),
         # Truth localization and estimated localization must never publish
         # competing map->base_link transforms. Selecting truth mode therefore
         # disables the INS branch automatically.
@@ -218,22 +233,18 @@ def generate_launch_description():
         name="simulation_bridge",
         output="screen",
         parameters=[
+            bringup_config,
             {
-                "publish_start_command": ParameterValue(
-                    LaunchConfiguration("auto_start"), value_type=bool
-                ),
                 "publish_truth_localization": ParameterValue(
                     LaunchConfiguration("use_ground_truth_localization"),
                     value_type=bool,
                 ),
-                "manual_ready": ParameterValue(
-                    LaunchConfiguration("manual_ready"), value_type=bool
-                ),
                 "mission_mode_cmd": LaunchConfiguration("mission_mode"),
-                "trackdrive_finish_laps": ParameterValue(
-                    LaunchConfiguration("trackdrive_finish_laps"),
-                    value_type=int,
-                ),
+                "map_frame": PythonExpression([
+                    "'odom' if '",
+                    LaunchConfiguration("use_ground_truth_localization"),
+                    "' == 'true' else 'map'",
+                ]),
             }
         ],
     )
@@ -294,10 +305,8 @@ def generate_launch_description():
         executable="track_truth_map_publisher",
         name="track_truth_map_publisher",
         parameters=[
-            {
-                "track_file": LaunchConfiguration("track_file"),
-                "map_topic": "/mapping/cone_map",
-            }
+            bringup_config,
+            {"track_file": LaunchConfiguration("track_file")},
         ],
         output="screen",
         condition=fsd_with_truth_map,
@@ -306,7 +315,7 @@ def generate_launch_description():
         package="lidar_detection",
         executable="lidar_detection_node",
         name="lidar_detection_node",
-        parameters=_with_user_parameters([
+        parameters=[
             PathJoinSubstitution(
                 [
                     FindPackageShare("lidar_detection"),
@@ -315,11 +324,16 @@ def generate_launch_description():
                 ]
             ),
             {
+                "input_topic": "/hesai/pandar",
+                "use_ransac": False,
+                "ground_z_threshold": -0.95,
+                "voxel_leaf_size": 0.1,
+                "voxel_before_ground": False,
                 "output_topic": ParameterValue(
                     perception_output_topic, value_type=str
                 ),
             },
-        ], "lidar_detection_node"),
+        ],
         output="screen",
         condition=fsd_with_perception,
     )
@@ -327,13 +341,10 @@ def generate_launch_description():
         package="simulator_bringup",
         executable="simulated_cone_colorizer",
         name="simulated_cone_colorizer",
-        parameters=_with_user_parameters([
-            {
-                "track_file": LaunchConfiguration("track_file"),
-                "input_topic": "/perception/lidar/cones_raw",
-                "output_topic": "/perception/lidar/cones",
-            }
-        ], "simulated_cone_colorizer"),
+        parameters=[
+            bringup_config,
+            {"track_file": LaunchConfiguration("track_file")},
+        ],
         output="screen",
         condition=fsd_with_simulated_colors,
     )
@@ -341,7 +352,7 @@ def generate_launch_description():
         package="cone_map_builder",
         executable="cone_map_builder_node",
         name="cone_map_builder",
-        parameters=_with_user_parameters([
+        parameters=[
             PathJoinSubstitution(
                 [
                     FindPackageShare("cone_map_builder"),
@@ -364,8 +375,12 @@ def generate_launch_description():
                                       "' == 'true' else 1"]), value_type=int),
                 "allow_semantic_color_correction": ParameterValue(
                     LaunchConfiguration("use_detection_fusion"), value_type=bool),
+                "map_save_path": ParameterValue(PythonExpression([
+                    "'", LaunchConfiguration("map_save_path"),
+                    "' or '/tmp/wuta_cone_map.yaml'",
+                ]), value_type=str),
             },
-        ], "cone_map_builder"),
+        ],
         remappings=[("/perception/lidar/cones", PythonExpression([
             "'/perception/fused/cones' if '", LaunchConfiguration("use_detection_fusion"),
             "' == 'true' else '/perception/lidar/cones'",
@@ -377,7 +392,7 @@ def generate_launch_description():
         package="boundary_detector",
         executable="boundary_detector_node",
         name="boundary_detector_node",
-        parameters=_with_user_parameters([
+        parameters=[
             PathJoinSubstitution(
                 [
                     FindPackageShare("boundary_detector"),
@@ -385,7 +400,7 @@ def generate_launch_description():
                     "boundary_detector.yaml",
                 ]
             )
-        ], "boundary_detector_node"),
+        ],
         output="screen",
         condition=launch_fsd,
     )
@@ -393,15 +408,20 @@ def generate_launch_description():
         package="path_generator",
         executable="path_generator_node",
         name="path_generator_node",
-        parameters=_with_user_parameters([
+        parameters=[
             PathJoinSubstitution(
                 [
                     FindPackageShare("path_generator"),
                     "config",
                     "path_generator.yaml",
                 ]
-            )
-        ], "path_generator_node"),
+            ),
+            {
+                "record.run_dir": ParameterValue(
+                    LaunchConfiguration("record_run_dir"), value_type=str
+                ),
+            },
+        ],
         output="screen",
         condition=launch_fsd,
     )
@@ -409,11 +429,11 @@ def generate_launch_description():
         package="controller",
         executable="controller_node",
         name="controller_node",
-        parameters=_with_user_parameters([
+        parameters=[
             PathJoinSubstitution(
                 [FindPackageShare("controller"), "controller.yaml"]
             )
-        ], "controller_node"),
+        ],
         output="screen",
         condition=launch_fsd,
     )
@@ -421,7 +441,7 @@ def generate_launch_description():
         package="mission_manager",
         executable="mission_manager_node",
         name="mission_manager_node",
-        parameters=_with_user_parameters([
+        parameters=[
             PathJoinSubstitution(
                 [
                     FindPackageShare("mission_manager"),
@@ -431,12 +451,10 @@ def generate_launch_description():
             ),
             {
                 "mission_mode": LaunchConfiguration("mission_mode"),
-                "trackdrive_finish_laps": ParameterValue(
-                    LaunchConfiguration("trackdrive_finish_laps"),
-                    value_type=int,
-                ),
+                "lidar_topic": "/hesai/pandar",
+                "check_camera": False,
             },
-        ], "mission_manager_node"),
+        ],
         output="screen",
         condition=launch_fsd,
     )
@@ -444,44 +462,44 @@ def generate_launch_description():
     return LaunchDescription(
         [
             DeclareLaunchArgument("use_detection_fusion", default_value="false", choices=["true", "false"]),
+            DeclareLaunchArgument("can_device", default_value="vcan0"),
+            DeclareLaunchArgument("record_run_dir", default_value=""),
+            DeclareLaunchArgument("map_save_path", default_value=""),
             DeclareLaunchArgument(
                 "track_file",
                 default_value=default_track,
                 description="Track YAML path or installed track name.",
             ),
             DeclareLaunchArgument(
-                "lidar_fov_deg",
-                default_value="360.0",
-                description=(
-                    "Requested horizontal LiDAR field of view in degrees. "
-                    "The bundled track_loader may still apply its front gate."
-                ),
+                "vehicle_config",
+                default_value=PathJoinSubstitution(
+                    [vehicle_share, "config", "vehicle_model.yaml"]),
+                description="Vehicle model parameter YAML.",
             ),
             DeclareLaunchArgument(
-                "lidar_enable_occlusion",
-                default_value="true",
-                choices=["true", "false"],
-                description=(
-                    "Enable per-cone line-of-sight occlusion to reject cones "
-                    "hidden by nearby track boundaries."
-                ),
+                "can_config",
+                default_value=PathJoinSubstitution(
+                    [can_share, "config", "can_simulator.yaml"]),
+                description="CAN simulator parameter YAML.",
             ),
             DeclareLaunchArgument(
-                "lidar_show_track_labels",
-                default_value="false",
-                choices=["true", "false"],
-                description=(
-                    "Render ID/type text for every static track cone. Disabled "
-                    "by default to keep RViz responsive on small VMs."
-                ),
+                "ins_config",
+                default_value=PathJoinSubstitution(
+                    [ins_share, "config", "ins_simulator.yaml"]),
+                description="INS simulator parameter YAML.",
             ),
             DeclareLaunchArgument(
-                "lidar_max_range",
-                default_value="20.0",
-                description=(
-                    "Maximum simulated LiDAR range in metres. The default "
-                    "matches lidar_detection.max_detection_range."
-                ),
+                "lidar_config",
+                default_value=PathJoinSubstitution(
+                    [lidar_share, "config", "lidar_simulator.yaml"]),
+                description="LiDAR simulator parameter YAML.",
+            ),
+            DeclareLaunchArgument(
+                "bringup_config",
+                default_value=PathJoinSubstitution(
+                    [FindPackageShare("simulator_bringup"), "config",
+                     "simulator_nodes.yaml"]),
+                description="Auxiliary simulator node parameter YAML.",
             ),
             DeclareLaunchArgument(
                 "mission_mode",
@@ -515,41 +533,16 @@ def generate_launch_description():
                 ),
             ),
             DeclareLaunchArgument(
-                "auto_start",
-                default_value="true",
-                choices=["true", "false"],
-                description=(
-                    "Send /system/start_command for closed-loop simulation."
-                ),
-            ),
-            DeclareLaunchArgument(
-                "manual_ready",
-                default_value="false",
-                choices=["true", "false"],
-                description=(
-                    "Wait for one RViz Publish Point click before bridge "
-                    "publishes lidar/localization ready."
-                ),
-            ),
-            DeclareLaunchArgument(
                 "startup_delay",
                 default_value="0.5",
                 description="Seconds between dependency stages.",
-            ),
-            DeclareLaunchArgument(
-                "trackdrive_finish_laps",
-                default_value="3",
-                description=(
-                    "Number of completed start/finish crossings before "
-                    "mission_manager enters FINISH."
-                ),
             ),
             DeclareLaunchArgument(
                 "launch_ins",
                 default_value="true",
                 choices=["true", "false"],
                 description=(
-                    "Launch ins_simulator to publish /cg410/odometry (default)."
+                    "Launch ins_simulator to publish /chcnav/odometry (default)."
                 ),
             ),
             DeclareLaunchArgument(
@@ -576,7 +569,7 @@ def generate_launch_description():
                 default_value="false",
                 choices=["true", "false"],
                 description=(
-                    "Publish ground-truth /localization/pose and map->base_link "
+                    "Publish ground-truth /localization/pose and odom->base_link "
                     "from simulation_bridge instead of the EKF output; this "
                     "automatically disables INS and localization."
                 ),
@@ -598,24 +591,12 @@ def generate_launch_description():
                 ),
                 description="RViz2 config file.",
             ),
-            DeclareLaunchArgument("wheel_base", default_value="1.53"),
-            DeclareLaunchArgument("max_steer_angle", default_value="25.0"),
-            DeclareLaunchArgument("vehicle_dt", default_value="0.02"),
-            DeclareLaunchArgument(
-                "start_x",
-                default_value="auto",
-                description=(
-                    "Initial vehicle X coordinate. 'auto' selects -15 m for "
-                    "skidpad, -0.30 m for acceleration, and 0 m for trackdrive."
-                ),
-            ),
-            DeclareLaunchArgument("start_y", default_value="0.0"),
-            DeclareLaunchArgument("start_yaw", default_value="0.0"),
             vehicle,
             _delayed(
                 delay,
                 bridge,
                 can,
+                can_interface,
                 ins,
                 lidar,
                 map_to_odom,
@@ -628,6 +609,8 @@ def generate_launch_description():
                 simulated_cone_colorizer,
                 lidar_detection,
                 fusion,
+                simulated_camera,
+                sim_camera_tf,
             ),
             _delayed(PythonExpression([delay, " * 4"]), cone_map_builder),
             _delayed(PythonExpression([delay, " * 5"]), boundary_detector),

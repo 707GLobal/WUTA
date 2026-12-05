@@ -18,8 +18,6 @@ from wuta_gui.ui.status_bar import StatusBar
 from wuta_gui.ui.timing_panel import TimingPanel
 from wuta_gui.ui.pages.build_page import BuildPage
 from wuta_gui.ui.pages.launch_page import LaunchPage
-from wuta_gui.ui.pages.params_page import ParamsPage
-from wuta_gui.ui.pages.log_page import LogPage
 from wuta_gui.ui.theme import (
     COLORS, FONT_DISPLAY, FONT_LARGE, FONT_SMALL,
     font, sidebar_button_style
@@ -128,13 +126,9 @@ class MainWindow(QMainWindow):
         self.build_page = BuildPage(str(self.wuta_root))
         self.launch_page = LaunchPage()
         self.launch_page.set_wuta_root(str(self.wuta_root))
-        self.params_page = ParamsPage(str(self.wuta_root))
-        self.log_page = LogPage()
 
         self.pages.addWidget(self.build_page)    # 0
         self.pages.addWidget(self.launch_page)   # 1
-        self.pages.addWidget(self.params_page)   # 2
-        self.pages.addWidget(self.log_page)      # 3
 
         content.addWidget(self.pages, 1)
         layout.addLayout(content)
@@ -183,8 +177,6 @@ class MainWindow(QMainWindow):
         buttons = [
             ("🔨  构建", 0),
             ("📋  启动", 1),
-            ("⚙️  调参", 2),
-            ("📝  日志", 3),
         ]
 
         self.sidebar_buttons = []
@@ -235,7 +227,6 @@ class MainWindow(QMainWindow):
             self.sidebar_buttons[0].setChecked(True)
             self._set_bottom("请先完成首次构建", 'normal')
             self.sidebar_buttons[1].setEnabled(False)
-            self.sidebar_buttons[2].setEnabled(False)
 
     def _is_built(self) -> bool:
         return workspace.is_built(self.wuta_root)
@@ -250,17 +241,14 @@ class MainWindow(QMainWindow):
         self.system_subscriber.latency_received.connect(self._on_latency_received)
         self.launcher.process_started.connect(self._on_simulation_started)
         self.launcher.process_finished.connect(self._on_simulation_finished)
-        self.launcher.log_line.connect(self._on_log_line)
         self.launch_page.launch_requested.connect(self._on_launch_requested)
         self.launch_page.stop_requested.connect(self._on_stop_requested)
         self.launch_page.manual_start_requested.connect(self._on_manual_start_requested)
-        self.params_page.feedback.connect(self._on_param_feedback)
 
     def _on_build_finished(self, success: bool, message: str):
         if not success:
             return
         self.sidebar_buttons[1].setEnabled(True)
-        self.sidebar_buttons[2].setEnabled(True)
         # 当前进程未加载 ROS 环境（如从无 ROS 模式构建）→ 重启加载，
         # 否则后续发车/订阅都不会生效
         if not self.system_subscriber.available:
@@ -440,10 +428,7 @@ class MainWindow(QMainWindow):
     def _on_launch_requested(self, params: dict):
         if not self._ensure_ros_ready():
             return
-        success = self.launcher.launch(params)
-        if success:
-            self.log_page.set_log_file(self.launcher.get_log_file())
-        else:
+        if not self.launcher.launch(params):
             self._set_bottom("启动失败", 'danger')
 
     def _on_stop_requested(self):
@@ -476,19 +461,6 @@ class MainWindow(QMainWindow):
         self._accel_last_distance = 0.0
         self._accel_last_speed = 0.0
         self._last_mission_mode = None
-
-    def _on_log_line(self, level, message):
-        self.log_page.append_log(level, message)
-
-    def _on_param_feedback(self, level: str, message: str):
-        if level == "success":
-            self._set_bottom(f"  ✓ {message}", 'success')
-        elif level == "warning":
-            self._set_bottom(f"  ⚠ {message}", 'warning')
-        elif level == "error":
-            self._set_bottom(f"  ✗ {message}", 'danger')
-        else:
-            self._set_bottom(f"  {message}", 'normal')
 
     def _set_bottom(self, text: str, status: str = 'normal'):
         color_map = {

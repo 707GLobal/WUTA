@@ -35,7 +35,7 @@ rosdep install --from-paths WUTA-FSD/ros2_ws/src WUTA-SIM --ignore-src -r -y
 ```bash
 source /opt/ros/humble/setup.bash
 cd /path/to/WUTA/WUTA-FSD/ros2_ws
-./build_ws.sh
+colcon build --symlink-install
 source install/setup.bash
 
 cd ../../WUTA-SIM
@@ -113,21 +113,25 @@ INS 包位于 `WUTA-SIM/ins_simulator`，并已是 `simulator_bringup` 的运行
   检测器改发 `/perception/lidar/cones_raw`，颜色节点按采样时刻真值位姿匹配 YAML 后改发
   `/perception/lidar/cones`。它只修改 `color`；坐标、去重、命中次数、闭环和 ConeMap
   均来自在线链路。未匹配锥桶保持未知色，builder 的位置颜色启发式在此模式下关闭。
-- Hesai 128 仿真默认请求 `lidar_fov_deg:=360.0`，但外部 `track_loader` 子模块当前仍有
-  独立车前方过滤，所以有效覆盖是最大前向窗口而非完整环视。`120°` 只用于显式退化测试。
-- 整车闭环保留 `lidar_enable_occlusion:=true`，同时使用 `lidar_max_range:=20.0` 与下游
-  检测距离一致。仿真器批量变换静态锥桶并使用向量化 AABB 遮挡测试，避免逐候选、逐赛道锥桶
-  的 Python 对象循环拖旧点云时间戳。
-- `lidar_show_track_labels:=false` 默认关闭完整赛道 531 个锥桶的 ID/type 文字，仅保留锥桶
-  marker；需要静态赛道标注时可显式开启。
+- Hesai 128 仿真参数默认值在 `WUTA-SIM/perception_simulation/config/lidar_simulator.yaml`，
+  系统启动时由 `config/simulator_defaults.yaml` 的 `modules.lidar_simulator` 覆盖：
+  `fov_deg: 360.0` 请求最大前向窗口，但外部 `track_loader` 子模块当前仍有独立车前方过滤，
+  所以有效覆盖不是完整环视；`120°` 只用于显式退化测试。`track_file` 仍由 launch 注入。
+- 整车闭环保留 `enable_occlusion: true`，同时使用 `max_range: 20.0` 与下游检测距离一致。
+  仿真器批量变换静态锥桶并使用向量化 AABB 遮挡测试，避免逐候选、逐赛道锥桶的 Python 对象
+  循环拖旧点云时间戳。
+- `show_track_labels: false` 默认关闭完整赛道 531 个锥桶的 ID/type 文字，仅保留锥桶
+  marker；需要静态赛道标注时改模块 YAML 或 `modules.lidar_simulator` 开启。
+- 车辆动力学、CAN、INS、LiDAR 与辅助节点的调参分两层：各包 `config/*.yaml` 是独立启动默认值，
+  `config/simulator_defaults.yaml` 的 `modules` 段在系统启动时覆盖它们。模块运行时项
+  （`channel`、`mission_mode`、`auto_start`、`track_file`、`manual_ready`）也在对应模块段，
+  `launch_arguments` 只保留启动编排项；脚本从模块值派生内部 launch 参数。
 - `use_simulated_cone_colors` 仅用于仿真建图验收，真实系统应由 camera/fusion 链路替代。
-- 当前实机 RViz、颜色融合与地图验收结果见
-  [HARDWARE_FUSION.md](HARDWARE_FUSION.md)。
 - RViz 默认关闭 `/hesai/pandar` 原始点云和 `/perception/lidar/cones_viz`
   未知色检测层。二者是白色调试层；检查颜色时优先看
   `/sim/lidar/track_cones` 与 `/mapping/cone_map_viz`。
 - INS 是 `WUTA-SIM/ins_simulator` submodule，默认与 KISS-ICP + EKF 一起启动；
-  默认由 `/sim/ground_truth -> /cg410/odometry -> ekf_node -> /localization/pose` 约束定位。
+  默认由 `/sim/ground_truth -> /chcnav/odometry -> ekf_node -> /localization/pose` 约束定位。
   KISS 的 `/kiss/odometry` 保留用于诊断和 map_saver，但不直接把全局 pose 送进 EKF；仅当
   `fuse_kiss_odometry:=true` 时，sanitizer 才把通过检查的增量速度/yaw rate 送入 EKF。需要真值回退时使用
   `use_ground_truth_localization:=true`；启动文件会自动关闭 INS、KISS-ICP、EKF 和
@@ -171,26 +175,17 @@ INS 包位于 `WUTA-SIM/ins_simulator`，并已是 `simulator_bringup` 的运行
 
 ## 后融合开发
 
-独立入口：`./start_fusion_simulator.sh --rviz`，可用 `--skip-build`、`--lightweight`。
-普通仿真、后融合仿真和实机融合在实际启动前共用进程清理逻辑；仅查看、仅构建和查看
-launch 参数时不会终止已有系统。
-新消息需先构建 wuta_msgs，再构建相机、雷达检测、融合、建图、boundary_detector 和
-mission_manager，最后构建 simulator_bringup overlay；本次颜色接口的具体命令见下文。
+融合为专项模式：`./start_simulator.sh use_detection_fusion:=true --rviz`，可用
+`--skip-build`、`--lightweight`；默认 `use_detection_fusion=false`，轻量回归不传该参数。
+该模式启动 `simulated_stereo_detections`、`detection_fusion_node_cpp` 与
+`base_link -> sim_camera_left_optical_frame` 静态 TF；LiDAR 点云经过真实检测代码，
+不直接读取 YAML 作为 ConeMap，默认定位为 INS/EKF。
+新消息需先构建 wuta_msgs，再构建 camera_detection、lidar_detection、detection_fusion、
+cone_map_builder、boundary_detector 和 mission_manager，最后构建 simulator_bringup overlay；
+本次颜色接口的具体命令见下文。
 算法测试分别在 camera_detection 和 detection_fusion 包内运行 `PYTHONPATH=. python3 -m pytest test -q`。
-实机已提供 ZED 2i、M1、外参与 TensorRT engine，当前默认使用 YOLOv8s INT8；真实设备入口为
-`./start_simulator.sh --hardware --skip-build --rviz`。默认权重为
-`WUTA-FSD/ros2_ws/src/perception/camera_detection/models/yolov8sp2-int8.engine`，外参放在
-`WUTA-FSD/ros2_ws/src/perception/calibration/camera_lidar.yaml`，均不提交。
-实机新增框引导原始点云聚类，并默认过滤未匹配雷达目标。模拟检测仍不能用于评价模型
-性能。接口见 [LATE_FUSION.md](LATE_FUSION.md)，版本验证、历史现场复测和待验收项见
-[HARDWARE_FUSION.md](HARDWARE_FUSION.md)。
-
-当前实机默认使用 `yolov8sp2-int8.engine`；2026-09-25 的现场参数集中在
-[perception/config/field_tuning.yaml](../WUTA-FSD/ros2_ws/src/perception/config/field_tuning.yaml)。
-用 `./start_hardware_fusion.sh --field-config PATH` 选择配置，命令行 `name:=value`
-优先。红锥只看当前帧时运行 `./start_hardware_fusion.sh --debug-red --rviz`；
-`--debug-orange` 仅检查真实橙色，两种模式不能同时启用且均停用累积建图。
-详细门限、话题与时延口径见 [配置说明](../WUTA-FSD/ros2_ws/src/perception/config/README.md)。
+模拟检测用于接口与算法回归，不能用于评价模型精度；ZED 2i/M1 实机入口和模型训练/构建
+工具已在本阶段移除。
 
 ## 锥桶颜色回归验证
 

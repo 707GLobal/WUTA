@@ -26,7 +26,7 @@ git submodule update --init --recursive
 ./start_simulator.sh --build-only
 ```
 
-该脚本先调用 `WUTA-FSD/ros2_ws/build_ws.sh`，再使用
+该脚本直接用 `colcon build` 构建 WUTA-FSD 17 个包，再使用
 `colcon build --base-paths . --symlink-install --packages-up-to simulator_bringup` 构建
 `WUTA-SIM`。手动构建时必须保持相同 source 顺序，详见 `DEVELOPMENT.md`。
 
@@ -92,7 +92,7 @@ ros2 node list
 ros2 topic list -t
 ros2 topic info -v /sim/lidar/track_cones
 ros2 topic echo --once /sim/lidar/track_cones
-ros2 topic echo --once /cg410/odometry
+ros2 topic echo --once /chcnav/odometry
 ros2 topic echo --once /kiss/odometry
 ros2 topic echo --once /odometry/filtered
 ros2 topic echo --once /localization/pose
@@ -114,9 +114,10 @@ RViz Fixed Frame 设为 `map`。若 `Visible Cones` 报 transform 错误，检�
 
 1. 将 LiDAR 驱动输出与 `/hesai/pandar` 类型/时间戳/frame 对齐，或通过参数重映射；
 2. 提供 `base_link -> lidar` 静态外参与完整定位 TF；
-3. 将真实 INS 输出映射到 `/cg410/odometry`，并复核其 frame/covariance 后再启用当前 EKF；
-4. 实车 VCU/CAN 接入应实现 `WUTA-FSD/ros2_ws/src/system/can_interface/` 的接口约定，并替换
-   仿真中由 `simulation_bridge` 周期发布的模式、GO、急停和车检输入。该目录当前不编译、不启动。
+3. 将真实 INS 输出映射到 `/chcnav/odometry`，并复核其 frame/covariance 后再启用当前 EKF；
+4. 实车 VCU/CAN 接入使用 `can_interface`（`can.device:=can0`），替换仿真中
+   `can_simulator` 的 `0x501/0x211/0x1E4` 来源；实车需打开 `go_gate` 与 `mode_cache`，
+   并按 `docs/VCU - 工控机_电机报文 CAN通信协议.md` 核对帧 ID 与缩放。
 
 ## 7. Skidpad 实车控制标定
 
@@ -135,31 +136,15 @@ RViz Fixed Frame 设为 `map`。若 `Visible Cones` 报 transform 错误，检�
 
 ## 后融合部署入口
 
-仿真：`./start_fusion_simulator.sh --rviz`。
-ZED 2i/M1 实机：`./start_simulator.sh --hardware --skip-build --rviz`；首次构建使用
-`./start_hardware_fusion.sh --build-only --lightweight`。默认驱动 overlay 位于
-`/home/wuta/WUTA/zed/install/setup.bash` 和 `/home/wuta/WUTA/rslidar_sdk/install/setup.bash`，
-可用 `ZED_SETUP`、`RSLIDAR_SETUP` 覆盖。默认使用 `yolov8sp2-int8.engine`，需兼容
-ROS Python 的 TensorRT/CUDA 运行环境。显式选择 PT 权重或重新导出 engine 时需
-PyTorch CUDA 和 ultralytics；PT 后端支持用 `YOLO_PYTHON_PACKAGES` 指定依赖目录。
-缺少 engine 时会报错，不会自动切换 PT。
-RViz 显示真实 `/rslidar_points` 和地图，独立终端显示 YOLO 图像。
-三个脚本在实际启动前清理旧 WUTA launch；仅构建、查看参数或 `--view-only` 不清理。
-直接执行 `ros2 launch` 不包含脚本的启动前清理。
-
-实地参数由根目录启动脚本默认读取
-[总 YAML](../WUTA-FSD/ros2_ws/src/perception/config/field_tuning.yaml)；
-调试当前红锥位置时使用 `./start_hardware_fusion.sh --debug-red --rviz`；
-`--debug-orange` 仅用于真实橙色输入。两个模式互斥、要求 C++ 融合，均不启动累积地图，
-RViz 只绘制当前锥桶并在下一帧清除旧位置。恢复建图时将两个调试开关设回 false。
-完整用法与 2026-09-25 时延实测见
-[配置说明](../WUTA-FSD/ros2_ws/src/perception/config/README.md)。
+当前只保留仿真入口：`./start_simulator.sh --rviz use_detection_fusion:=true`。
+总开关 `use_detection_fusion` 默认 `false`；为 `true` 时启动 `simulated_stereo_detections`、
+`detection_fusion_node_cpp` 和 `base_link -> sim_camera_left_optical_frame` 静态 TF，
+融合输出 `/perception/fused/cones`。ZED 2i/M1 实机驱动入口、`--hardware` 分支和现场调试
+脚本已移除；相机检测为模拟输出，不等同于真实模型精度、深度估计或外参验收。
 
 通用外部输入适配入口仍为 `ros2 launch detection_fusion fusion_mapping.launch.py`。
 实机位置融合保持关闭，完成位置参考/外参/误差模型验收后再开启。
-2026-10-02 颜色传递、地图确认和红左/蓝右规划的自动回归已通过；新版本现场复测仍需完成。
-9 月历史现场记录曾出现地图 UNKNOWN 与相机超时，参见 [实机记录](HARDWARE_FUSION.md)
-及 [后融合部署契约](LATE_FUSION.md)。
+2026-10-02 颜色传递、地图确认和红左/蓝右规划的自动回归已通过。
 
 ## 锥桶颜色接口升级（2026-10-02）
 
@@ -167,14 +152,12 @@ RViz 只绘制当前锥桶并在下一帧清除旧位置。恢复建图时将两
    `[RED, YELLOW, BLUE, ORANGE, UNKNOWN]`，编号为 0/1/2/3/4。
 2. 将任务管理旧左边界阈值改为 `min_red_cones`，旧右边界阈值改为 `min_blue_cones`；
    不再使用 `min_yellow_cones`。仓库默认值均为 12，自定义值按左右需求迁移。
-3. 重建 FSD 消息及全部相关节点，再重建模拟 overlay。实机最小构建可执行
-   `./start_hardware_fusion.sh --build-only --lightweight`；两层构建和回归命令见
+3. 重建 FSD 消息及全部相关节点，再重建模拟 overlay。两层构建和回归命令见
    [开发指南](DEVELOPMENT.md#锥桶颜色回归验证)。首次升级不能直接使用 `--skip-build`。
-4. 结束旧运行实例，使用新 install 环境重新启动。实机根目录启动脚本会清理旧 WUTA
+4. 结束旧运行实例，使用新 install 环境重新启动。根目录启动脚本会清理旧 WUTA
    launch；单独执行 `ros2 launch` 时需自行保证没有旧节点混跑。
-5. 先用 `--debug-red --rviz` 检查红类和 XYZ，再关闭调试运行正常建图。检查融合红锥
-   `color: 0`、蓝锥 `color: 2`，多次确认后分别进入 `red_cones` / `blue_cones`。
-   同时核验左红右蓝的实际摆放和中心线方向；实机感知入口本身不启动规划控制。
+5. 先确认融合红锥 `color: 0`、蓝锥 `color: 2`，多次确认后分别进入 `red_cones` /
+   `blue_cones`。同时核验左红右蓝的实际摆放和中心线方向；感知入口本身不启动规划控制。
 
 旧整数颜色地图及旧 rosbag 需要重录/重建或显式迁移，不能直接混用新消息结构。
 旧 ORANGE=3 可能是真橙锥，也可能来自旧 red 映射，不能无条件改成 RED。

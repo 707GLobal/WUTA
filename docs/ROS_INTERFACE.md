@@ -5,7 +5,7 @@
 > `SensorDataQoS` 表示 best-effort、volatile、keep-last 的传感器 QoS。
 >
 > **默认定位链：** `ins_simulator`、KISS-ICP、EKF 与 localization_manager 默认启动。
-> EKF 默认融合 `/cg410/odometry` 的绝对位姿、纵向速度和 yaw rate，输出
+> EKF 默认融合 `/chcnav/odometry` 的绝对位姿、纵向速度和 yaw rate，输出
 > `/odometry/filtered`，再转换为 `/localization/pose`。`/kiss/odometry` 默认只用于诊断和
 > map_saver；显式启用 `fuse_kiss_odometry` 时，只融合 sanitizer 检查后的增量速度/yaw rate。
 
@@ -13,12 +13,13 @@
 
 | Topic | Type | Publisher | Subscriber | 频率 / QoS |
 | --- | --- | --- | --- | --- |
-| `/sim/ground_truth` | `nav_msgs/msg/Odometry` | `vehicle_model` | lidar/can/bridge | vehicle `dt`，默认 50 Hz；depth 50 |
+| `/sim/ground_truth` | `nav_msgs/msg/Odometry` | `vehicle_model` | lidar_simulator、ins_simulator、simulation_bridge | vehicle `dt`，默认 50 Hz；depth 50 |
 | `/hesai/pandar` | `sensor_msgs/msg/PointCloud2` | `lidar_simulator` | lidar_detection、NDT、map_saver、KISS-ICP、simulation_bridge | 默认 10 Hz；发布 depth 10；检测/NDT/map_saver 用 SensorDataQoS；其 `header.stamp` 是仿真端到端延迟的起点 |
 | `/sim/lidar/visible_cones` | `visualization_msgs/msg/MarkerArray` | `lidar_simulator` | RViz | 随扫描；depth 10；`lidar` frame；marker stamp=0（最新 TF） |
 | `/sim/lidar/track_cones` | `visualization_msgs/msg/MarkerArray` | `lidar_simulator` | RViz | 启动时一次；Reliable + Transient Local；`map` frame |
-| `/localization/velocity` | `geometry_msgs/msg/TwistStamped` | `can_simulator` | controller | 随 ground truth；depth 50 |
-| `/cg410/odometry` | `nav_msgs/msg/Odometry` | `ins_simulator` | `ekf_node` | 默认启动，20 Hz；depth 20；`map` frame |
+| `/chcnav/velocity` | `geometry_msgs/msg/TwistStamped` | `ins_simulator` | controller | 与 `/chcnav/odometry` 的 twist 同步；20 Hz；`base_link` frame；depth 20 |
+| `/chcnav/odometry` | `nav_msgs/msg/Odometry` | `ins_simulator` | `ekf_node`、mission_manager | 默认启动，20 Hz；depth 20；`frame_id=odom`、`child_frame_id=base_link` |
+| `/chcnav/gnss_status` | `std_msgs/msg/UInt8` | `ins_simulator` | mission_manager | 20 Hz；`data=4` 表示 RTK 固定；depth 10 |
 | `/localization/pose` | `geometry_msgs/msg/PoseStamped` | `localization_manager`（默认）或 simulation_bridge（真值回退） | 建图/规划/控制 | 随 EKF 输出；bridge 仅在 `use_ground_truth_localization=true` 时注册发布器；depth 10 |
 | `/perception/lidar/cones_raw` | `wuta_msgs/msg/ConeArray` | lidar_detection（仅模拟颜色模式） | simulated_cone_colorizer | 随点云；保留原检测坐标和采样时间；depth 10 |
 | `/perception/lidar/cones` | `wuta_msgs/msg/ConeArray` | 默认 lidar_detection；模拟颜色模式为 simulated_cone_colorizer | cone_map_builder | 随点云；独立后融合模式改订阅 `/perception/fused/cones`；depth 10 |
@@ -32,12 +33,14 @@
 | `/planning/final_waypoints` | `autoware_msgs/msg/Lane` | path_generator | controller | 中心线或任务状态触发；depth 10 |
 | `/planning/final_waypoints_viz` | `visualization_msgs/msg/MarkerArray` | path_generator | RViz | 最终参考路径 `LINE_STRIP`；任务路径发布时；depth 10 |
 | `/planning/driven_trajectory_viz` | `visualization_msgs/msg/MarkerArray` | path_generator | RViz | `/localization/pose` 经仅可视化的一阶平滑和空间降采样后累积；每 3 个位置点更新；depth 10 |
-| `/control/command` | `autoware_msgs/msg/Command` | controller | vehicle_model、simulation_bridge | 控制定时器，默认 50 Hz；depth 10；`header.stamp` 在控制器发布前写入，是仿真端到端延迟的终点 |
+| `/control/command` | `autoware_msgs/msg/Command` | controller | can_interface、simulation_bridge | 控制定时器，默认 50 Hz；depth 10；`header.stamp` 在控制器发布前写入，是仿真端到端延迟的终点 |
+| `/sim/can_control_command` | `autoware_msgs/msg/Command` | can_simulator（解码 `0x210`） | vehicle_model | 收到 `0x210` 即发；`throttle_brake` 为 [-1,1] 开度，`angle` 单位度，`speed=0`；急停锁存后固定 `throttle_brake=-1`、`angle=0`；0.5 s 超时归零；depth 10 |
+| `/sim/can_res_command` | `std_msgs/msg/UInt8` | GUI/外部 | can_simulator | 16 急停、17 遥控上线、18 传感器失效（模拟 `0x301` 丢失）、19 GO；事件式；depth 10 |
 | `/system/mission_complete` | `std_msgs/msg/Bool` | controller | mission_manager | Skidpad 在固定 25 m 出口或 Acceleration 在终点线后 100 m 停止区末端停车后一次发布 `true`；mission_manager 据此进入 FINISH；depth 10 |
 | `/control/target_viz` | `visualization_msgs/msg/MarkerArray` | controller | RViz | 有订阅者时；depth 10 |
 | `/system/mission_state` | `wuta_msgs/msg/MissionState` | mission_manager | 规划/控制/定位/NDT/map_saver、simulation_bridge | **唯一发布者**；10 Hz；depth 10 |
 | `/system/lap_count` | `std_msgs/msg/UInt32` | mission_manager | cone_map_builder、path_generator、track_truth_map_publisher、simulation_bridge | 由定位位姿穿越正式起终线生成；Reliable + Transient Local；builder 在首个正式建图圈后冻结地图，第三圈后 FINISH |
-| `/system/start_command` | `std_msgs/msg/Bool` | simulation_bridge（`auto_start=true`）或外部；实车 CAN 接口待实现 | mission_manager | 仿真出发输入；`true` 使 READY 进入 EXPLORE；depth 10 |
+| `/system/start_command` | `std_msgs/msg/Bool` | can_interface（`0x1E4` GO）或外部 | mission_manager | 出发输入；`true` 使 READY 进入 EXPLORE；depth 10 |
 | `/clicked_point` | `geometry_msgs/msg/PointStamped` | RViz Publish Point | simulation_bridge | `manual_ready=true` 时，一次点击锁存人工就绪并使 bridge 发布 ready；depth 10 |
 | `/system/lap_time` | `std_msgs/msg/Float64` | simulation_bridge | RViz/记录工具 | 仿真真值跨线用时；仅用于成绩和正式圈次对照，不控制 Trackdrive 状态机 |
 | `/system/simulator_latency` | `std_msgs/msg/Float64` | simulation_bridge | 记录工具 | 每个控制命令发布；单位 s；`/control/command.header.stamp - 最新 /hesai/pandar.header.stamp` |
@@ -52,8 +55,8 @@
 | `/ndt/aligned_cloud` | `sensor_msgs/msg/PointCloud2` | ndt_localization | 工具/RViz | 有订阅者时；depth 10 |
 | `/ndt/map_ready` | `std_msgs/msg/Bool` | map_saver | mission_manager、外部编排 | 保存成功时发布 `true`；仅当 `use_ndt_race_localization=true` 时作为 RACE 门槛；depth 10 |
 | `/initialpose` | `geometry_msgs/msg/PoseWithCovarianceStamped` | 外部（RViz/定位工具） | ndt_localization | depth 10 |
-| `/system/emergency` | `std_msgs/msg/Bool` | simulation_bridge（仿真固定 `false`）或外部；实车 CAN 接口待实现 | mission_manager | depth 10 |
-| `/system/mission_mode_cmd` | `std_msgs/msg/String` | simulation_bridge（由 launch 的 `mission_mode` 映射）或外部；实车 CAN 接口待实现 | mission_manager | `trackdrive`/`skidpad`/`acceleration`；depth 10 |
+| `/system/emergency` | `std_msgs/msg/Bool` | can_interface（RC 急停）、mission_manager（自检故障）或外部 | mission_manager | depth 10 |
+| `/system/mission_mode_cmd` | `std_msgs/msg/String` | can_interface（`0x501`） | mission_manager | `trackdrive`/`skidpad`/`acceleration`/`ebs_test`/`inspection`；depth 10 |
 | `/system/inspection_trigger` | `std_msgs/msg/Bool` | simulation_bridge（仿真固定 `false`）或外部；实车 CAN 接口待实现 | mission_manager | depth 10 |
 | `/system/inspection_result` | `std_msgs/msg/String` | mission_manager | 外部 | 车检触发后；当前内容为未实现提示 |
 
@@ -148,7 +151,12 @@ map
 KISS-ICP 的 `lidar_odom_frame=odom`、`base_frame=base_link`，且
 `publish_odom_tf=false`，避免与 EKF 竞争 TF。EKF 配置为 `world_frame=odom`，发布唯一的
 动态 `odom -> base_link`。`use_ground_truth_localization:=true` 时，simulation_bridge
-才会额外发布真值 `map -> base_link`，因此不能和默认 EKF TF 同时用于 FSD。
+改为发布真值 `odom -> base_link`（`map -> odom` 仍为静态恒等），因此不能和默认 EKF TF
+同时用于 FSD。
+
+`use_detection_fusion:=true` 时额外发布静态
+`base_link -> sim_camera_left_optical_frame`（xyz `0 0 0.5`，光学系 x 右/y 下/z 前），
+供相机检测与融合使用；默认不发布。
 
 `/hesai/pandar` 与 `/perception/lidar/cones` 保留 ground-truth 采样时间，供感知和建图
 使用。`/perception/lidar/cones_viz` 在采样时刻精确转换到 `map` 后发布，因此 RViz 不再
@@ -158,13 +166,26 @@ KISS-ICP 的 `lidar_odom_frame=odom`、`base_frame=base_link`，且
 
 ## 4. Parameters
 
+仿真模块参数分两层：各包 `config/*.yaml` 是独立启动默认值；
+`config/simulator_defaults.yaml` 的 `modules` 段在系统启动时按模块覆盖，合并结果生成到
+`<运行目录>/configs/sim/params_*.yaml` 后由 `simulator.launch.py` 通过
+`vehicle_config`/`can_config`/`ins_config`/`lidar_config`/`bringup_config` 注入。
+模块运行时项（`channel`、`mission_mode`、`auto_start`、`track_file`、`manual_ready`）也在
+对应模块段维护；脚本据此派生 `can_device`、`mission_mode`、`track_file` 等内部 launch
+参数。`launch_arguments` 只保留启动编排项（FSD 模式、定位链路、RViz、启动间隔）。
+Trackdrive 完成圈数由 FSD `mission_manager.yaml` 唯一决定；bridge 只统计真值圈次用于对照。
+
 | Node | 参数（类型） | 来源 / 说明 |
 | --- | --- | --- |
-| vehicle_model | `wheel_base`、`max_steer_angle`、`dt`、`start_x/y/yaw`（double） | `vehicle_model.py` / launch |
-| lidar_simulator | topic/frame 名（string）、`publish_rate_hz`/FOV/范围/噪声（double）、点数（int）、开关（bool） | `config/lidar_simulator.yaml` |
-| simulation_bridge | `ground_truth_topic`、`map_frame`、`base_frame`、`mission_mode_cmd`（string）；`publish_start_command`、`publish_truth_localization`、`manual_ready`（bool）；`timing_min_lap_duration`（double）、`trackdrive_finish_laps`（int） | 提供仿真就绪/GO/急停/车检输入、真值计时、延迟、真值定位调试和状态显示；订阅正式圈次用于对照，Trackdrive 完成权属于 mission_manager |
-| track_truth_map_publisher | `track_file`、`map_topic`、`visualization_topic`、`map_frame`（string）；`mapping_laps`（int）、`publish_rate_hz`（double） | 将 YAML 锥桶坐标/颜色转换为 ConeMap，模拟相机提供正确颜色；达到正式建图圈数后闭环，不发布 YAML 中心线 |
-| simulated_cone_colorizer | `track_file`、`input_topic`、`output_topic`、`ground_truth_topic`（string）；`max_match_distance`、`max_pose_age_sec`、`lidar_offset_x/y`（double）；`pose_history_size`（int） | 仅原有模拟颜色模式启动；与检测级后融合路径互斥。实机改用 ZED/YOLO 后融合 |
+| vehicle_model | `wheel_base`、`max_steer_angle`、`dt`、动力学参数（double）；`start_x/y/yaw`（double） | `config/vehicle_model.yaml`；只订阅 `/sim/can_control_command`；`start_x/y/yaw` 仍由所选赛道 YAML 的 `track.start_pose` 注入 |
+| ins_simulator | `frame_id=odom`、`child_frame_id=base_link`、`publish_rate`、`gnss_status_rate/value`、位置/速度/角度噪声 | `config/ins_simulator.yaml`；发布 `/chcnav/odometry`、`/chcnav/velocity`、`/chcnav/gnss_status`；协方差有下限 |
+| can_simulator | `channel`、`mission_mode`、`auto_start`、帧 ID、`go_gate.*`、`control_timeout_sec`、`heartbeat_timeout_sec`、`steer.max_steer_angle` | `config/can_simulator.yaml`；运行时项在 `modules.can_simulator` 维护，`channel` 同时派生给 FSD `can_interface` 的 `can.device`；`0x301` 超时发 `0x1E4=0x10` 急停；帧日志写入 `$WUTA_RUN_DIR/can/` |
+| can_interface | `can.device`、`frames.*`、`go_gate.enabled`、`mode_cache.enabled` | `can.device` 由 `modules.can_simulator.channel` 派生；仿真同时传 `go_gate.enabled:=false`、`mode_cache.enabled:=false` |
+| lidar_simulator | `track_file`、topic/frame 名（string）、`publish_rate_hz`/FOV/范围/噪声（double）、点数（int）、开关（bool） | `config/lidar_simulator.yaml`；`track_file` 在 `modules.lidar_simulator` 维护，并派生给车辆起点与辅助节点 |
+| simulation_bridge | `ground_truth_topic`、`base_frame`、`manual_ready`（string/bool）；`publish_start_command`、`publish_mission_mode_cmd`、`publish_emergency`（bool）；`timing_min_lap_duration`（double）；`map_frame`、`mission_mode_cmd`、`publish_truth_localization` 由顶层 launch 注入 | `config/simulator_nodes.yaml`；提供仿真就绪/GO/急停/车检输入、真值计时、延迟、真值定位调试和状态显示；CAN 模式停发 start/mode/emergency；只统计真值圈次用于对照，完成圈数与 FINISH 判定属于 mission_manager（`mission_manager.yaml`） |
+| track_truth_map_publisher | `map_topic`、`visualization_topic`、`map_frame`（string）；`mapping_laps`（int）、`publish_rate_hz`（double）；`track_file` 由顶层 launch 注入 | `config/simulator_nodes.yaml`；将 YAML 锥桶坐标/颜色转换为 ConeMap，模拟相机提供正确颜色；达到正式建图圈数后闭环，不发布 YAML 中心线 |
+| simulated_cone_colorizer | `input_topic`、`output_topic`、`ground_truth_topic`（string）；`max_match_distance`、`max_pose_age_sec`、`lidar_offset_x/y`（double）；`pose_history_size`（int）；`track_file` 由顶层 launch 注入 | `config/simulator_nodes.yaml`；仅原有模拟颜色模式启动；与检测级后融合路径互斥。实机改用 ZED/YOLO 后融合 |
+| simulated_stereo_detections | `publish_rate_hz`、`max_range`、`seed`、`depth_dropout_probability`、`color_error_probability`；`track_file` 由顶层 launch 注入 | `config/simulator_nodes.yaml`；仅 `use_detection_fusion:=true` 时启动，向 `/perception/camera/cones` 发布模拟相机检测 |
 | lidar_detection_node | `detector_type`、topic 名、地面/体素/聚类/几何阈值（含 `ground_max_tilt_deg`）、`model_path` | `config/lidar_detection.yaml`；RANSAC 地面法向约束到雷达 Z 轴，避免室内墙面被当作地面 |
 | cone_map_builder | `merge_distance`、`consolidation_distance`、`min_hit_count`、`mapping_laps`、几何闭环阈值、`assign_colors`、`map_save_path`、`tf_lookup_timeout_sec`、`pending_detection_timeout_sec`、`max_pending_detections`、`localization_jump_threshold`、`localization_jump_cooldown_sec`、`use_latest_tf_fallback` | `config/cone_map_builder.yaml`；每帧以最近兼容轨迹关联，并记录同帧共视的真实近邻；定位跳变时清空待处理检测并暂停融合；在线去重只合并从未共视的轨迹，正式圈次闭图且保留几何兜底；默认只使用检测采样时刻 TF，缺失时排队重试 |
 | boundary_detector_node | 局部 lookahead/配对/Delaunay 参数；全局宽度、去重、几何邻域/切向一致性、最大段长/闭合距离、最小点数/覆盖率 | 只根据 ConeMap 与定位生成中心线；红左/蓝右配对，黄锥和橙锥不参与；失败时从红/蓝/未知锥估计局部切向并筛选横跨赛道锥桶对，再以同一质量门槛验收并冻结；不读取 YAML 中心线 |
@@ -202,22 +223,22 @@ KISS-ICP 的 `lidar_odom_frame=odom`、`base_frame=base_link`，且
 原 `/perception/lidar/cones_raw` 在后融合模式由 lidar_detection 发布，融合节点订阅；
 输出频率随 LiDAR（默认 10 Hz），保留原采样 stamp/frame。相机模拟默认 20 Hz。
 输入 Best Effort/Volatile，输出 Reliable/Volatile depth 10。相机发布器两种来源互斥。
-新增消息字段、YOLO 像素坐标约定、参数及诊断见 [后融合接口契约](LATE_FUSION.md)。
-融合参数完整默认值位于 `detection_fusion/config/fusion.yaml`，均为启动参数。
-实机统一可调参数由根目录启动脚本从
-[`perception/config/field_tuning.yaml`](../WUTA-FSD/ros2_ws/src/perception/config/field_tuning.yaml)
-读取；说明见同目录 README。`debug_red:=true` 或 `debug_orange:=true` 时不启动
+新增消息字段与 YOLO 像素坐标约定以本表为准；融合参数默认值位于
+`detection_fusion/config/fusion.yaml`，均为启动参数。
+`debug_red:=true` 或 `debug_orange:=true` 时不启动
 cone_map_builder；两者互斥并要求 `fusion_backend:=cpp`。
 红锥话题可用节点参数 `debug_red_topic`、`debug_red_status_topic`、`debug_red_marker_topic`
-覆盖，橙锥对应 `debug_orange_*`；这组话题参数不是实机 launch 的透传参数。
+覆盖，橙锥对应 `debug_orange_*`；这组话题参数不是 launch 的透传参数。
 新增 builder 参数 `allow_semantic_color_correction`（bool，默认 false）和
 `semantic_color_confirmation_hits`（int，默认 1）；独立融合入口覆盖为 true/3，关闭 assign_colors。
 新增启动参数 `use_detection_fusion`（bool，默认 false）。
-模拟专用静态帧 `sim_camera_left_optical_frame` 由 fusion_simulator.launch.py 挂到 base_link，
-坐标轴右/下/前，安装高度 0.5 m。物理 TF 必须采用实际标定，融合不发布车辆定位 TF。
+模拟专用静态帧 `sim_camera_left_optical_frame` 在 `use_detection_fusion=true` 时由
+`simulator.launch.py` 挂到 base_link，坐标轴右/下/前，安装高度 0.5 m。物理 TF 必须采用
+实际标定，融合不发布车辆定位 TF。
 没有新增 Service/Action。
 
-实机相机检测默认图像输入为 `/zed/zed_node/rgb/image_rect_color`，适配器读取
+`detection_fusion` 保留的硬件 launch（本轮无根目录入口）默认图像输入为
+`/zed/zed_node/rgb/image_rect_color`，适配器读取
 `/zed/zed_node/depth/depth_registered` 与 `/zed/zed_node/rgb/camera_info`。
 
 | 实机 Topic | Type | Publisher → Subscriber / frame |

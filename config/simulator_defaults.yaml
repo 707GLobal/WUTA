@@ -1,34 +1,175 @@
-# Default values for ./start_simulator.sh.
-# Command-line flags and name:=value arguments override this file.
+# ./start_simulator.sh 的默认参数。
+#
+# 结构：
+#   build            -> 构建行为
+#   launch_arguments -> 启动编排项（启动哪些链路、定位、RViz、启动间隔）
+#   modules          -> 各仿真模块的调参；启动时覆盖模块 config/*.yaml 的默认值
+#
+# 优先级（高 -> 低）：命令行 name:=value > 本文件 > 模块 config/*.yaml > 节点代码默认值。
+# launch_arguments 只放启动编排项（启动哪些链路、RViz、启动间隔）。
+# 模块参数（channel/mission_mode/auto_start、track_file、manual_ready 等）统一放在
+# modules 对应模块下；模块 config/*.yaml 只作为独立启动默认值。
+# 脚本合并 modules 后会派生 launch 需要的 can_device / mission_mode / track_file，
+# 不再需要在这些模块参数之外单独维护。
+# record_run_dir、map_save_path 由脚本按运行目录自动注入，无需在此配置。
 
+# ==================== 构建选项 ====================
 build:
-  clean: false
-  skip_build: false
-  build_only: false
+  clean: false          # 清理后完整重建
+  skip_build: false     # 跳过构建，直接使用已有 install
+  build_only: false     # 只构建不启动
 
+# ==================== 顶层 launch 参数 ====================
 launch_arguments:
-  track_file: track6
-  lidar_fov_deg: 360.0
-  lidar_max_range: 20.0
-  lidar_enable_occlusion: true
-  lidar_show_track_labels: false
-  mission_mode: trackdrive
-  launch_fsd: true
-  use_track_truth_map: false
-  use_simulated_cone_colors: false
-  auto_start: true
-  manual_ready: false
-  startup_delay: 0.5
-  trackdrive_finish_laps: 3
-  launch_ins: true
-  launch_localization: true
-  fuse_kiss_odometry: false
-  use_ground_truth_localization: false
+  # ---------- FSD 与仿真模式 ----------
+  launch_fsd: true                  # 是否启动 FSD 感知-规划-控制链路
+  use_track_truth_map: false        # 用赛道 YAML 直接发布 ConeMap
+  use_simulated_cone_colors: false  # 只模拟相机颜色
+  use_detection_fusion: false       # 启用检测级后融合
+
+  # ---------- 启动节奏 ----------
+  startup_delay: 0.5            # s，节点分级启动间隔
+
+  # ---------- 定位链路 ----------
+  launch_ins: true                          # 启动 INS 模拟
+  launch_localization: true                 # 启动 KISS-ICP + EKF + localization_manager
+  fuse_kiss_odometry: false                 # 是否把 KISS 增量速度送入 EKF
+  use_ground_truth_localization: false      # 真值定位调试（自动关闭 INS/EKF）
+
+  # ---------- RViz 可视化 ----------
   launch_rviz: true
   rviz_config: WUTA-SIM/simulator_bringup/rviz/wuta_simulator.rviz
-  wheel_base: 1.53
-  max_steer_angle: 25.0
-  vehicle_dt: 0.02
-  start_x: auto
-  start_y: 0.0
-  start_yaw: 0.0
+
+# ==================== 模块调参（覆盖各包 config 默认值） ====================
+# Trackdrive 完成圈数 trackdrive_finish_laps 由 FSD mission_manager.yaml 唯一维护，
+# 仿真桥只统计真值圈次用于对照，不参与 FINISH 判定，因此这里不重复配置。
+modules:
+  # ---------- 车辆模型 vehicle_model ----------
+  vehicle_model:
+    wheel_base: 1.614        # m，轴距
+    max_steer_angle: 28.0    # deg，最大前轮转角
+    dt: 0.02                 # s，积分步长（50 Hz）
+    mass: 250.0              # kg，整车质量（含车手）
+    iz: 300.0                # kg*m^2，横摆转动惯量
+    lf: 0.77                 # m，质心到前轴
+    cf: 200000.0             # N/rad，前轴侧偏刚度
+    cr: 200000.0             # N/rad，后轴侧偏刚度
+    friction_coeff: 1.2      # 轮胎附着系数 μ
+    tau_steer: 0.1           # s，转向执行器一阶时间常数
+    max_accel: 5.0           # m/s^2，最大加速度
+    max_decel: 5.0           # m/s^2，最大减速度
+    v_kin_thresh: 1.0        # m/s，低速运动学 / 高速动力学切换阈值
+
+  # ---------- CAN 模拟 can_simulator ----------
+  # channel 同时决定 FSD can_interface 的 can.device；mission_mode 也传给 bridge
+  # 与 mission_manager，auto_start 是发车行为。它们统一在 CAN 模块下维护。
+  can_simulator:
+    channel: vcan0                 # SocketCAN 接口
+    mission_mode: trackdrive       # acceleration / trackdrive / skidpad 等
+    auto_start: true               # 自检通过后是否自动发 GO
+    poll_interval_sec: 0.02        # s，CAN 轮询周期
+    frames.control.id: 0x210       # FSD -> VCU：驱动/制动开度与转角
+    frames.heartbeat.id: 0x301     # FSD -> VCU：心跳
+    frames.vcu.id: 0x501           # VCU -> FSD：任务模式（1 Hz）
+    frames.vcu_state.id: 0x211     # VCU -> FSD：VCU 状态（10 Hz）
+    frames.res.id: 0x1E4           # VCU -> FSD：GO / 急停单次帧
+    vcu_period_sec: 1.0            # s，任务模式帧周期
+    vcu_state_period_sec: 0.1      # s，VCU 状态帧周期
+    go_gate.enabled: true          # 是否等待自检完成 + 新鲜 0x211 后再发 GO
+    go_gate.wait_sec: 5.0          # s，自检完成后的额外等待
+    go_gate.stale_sec: 1.0         # s，0x211 超时则暂不发送 GO
+    control_timeout_sec: 0.5       # s，0x210 超时后减速
+    heartbeat_timeout_sec: 0.5     # s，0x301 心跳超时后急停
+    steer.max_steer_angle: 28.0    # deg，0x210 转角满量程（与 controller 一致）
+    res_command_topic: /sim/can_res_command     # GUI/测试注入 RES 命令
+    actuation_topic: /sim/can_control_command   # 车辆模型消费的解码控制量
+
+  # ---------- INS 模拟 ins_simulator ----------
+  ins_simulator:
+    input_topic: /sim/ground_truth              # 车辆真值里程计输入
+    output_topic: /chcnav/odometry              # 模拟 CG-410 定位输出
+    velocity_topic: /chcnav/velocity            # 模拟速度输出
+    gnss_status_topic: /chcnav/gnss_status      # 模拟 GNSS 状态输出
+    publish_rate: 20.0             # Hz，里程计发布频率
+    gnss_status_rate: 20.0         # Hz，GNSS 状态发布频率
+    gnss_status_value: 4           # 4 表示 RTK 固定解
+    frame_id: odom                 # 父坐标系
+    child_frame_id: base_link      # 子坐标系
+    position_noise_std: 0.05           # m，位置噪声标准差
+    z_noise_std: 0.0                   # m，Z 噪声标准差
+    yaw_noise_std_deg: 0.5             # deg，航向噪声标准差
+    velocity_noise_std: 0.02           # m/s，线速度噪声标准差
+    angular_velocity_noise_std: 0.0    # rad/s，角速度噪声标准差
+    seed: 42                           # 随机种子，固定后噪声可复现
+    use_ground_truth_stamp: true       # 是否直接使用真值时间戳
+
+  # ---------- 雷达模拟 lidar_simulator ----------
+  # track_file 是赛道唯一来源，车辆起点与辅助节点也从这里派生。
+  lidar_simulator:
+    track_file: trackdrive                          # 赛道名或 YAML 路径
+    ground_truth_topic: "/sim/ground_truth"         # 真值里程计输入
+    pointcloud_topic: "/hesai/pandar"               # 模拟点云输出
+    visible_markers_topic: "/sim/lidar/visible_cones"   # 可见锥桶 marker
+    track_markers_topic: "/sim/lidar/track_cones"       # 静态真值锥桶 marker
+    map_frame: "map"                        # 静态真值地图坐标系
+    show_track_labels: false                # 逐锥 ID/type 文字；关闭以降低 RViz CPU
+    track_label_scale: 0.22                 # 文字缩放
+    frame_id: "lidar"                       # 点云坐标系
+    use_start_pose_until_odom: true         # 未收到里程计时沿用赛道起点位姿
+    publish_rate_hz: 10.0                   # Hz，点云发布频率
+    fov_deg: 360.0                          # deg，水平视场角
+    min_range: 1.5                          # m，最小量程
+    max_range: 20.0                         # m，最大量程（与 lidar_detection 对齐）
+    random_seed: 42                         # 随机种子
+    points_per_cone_min: 12                 # 单锥最少点数
+    points_per_cone_max: 16                 # 单锥最多点数
+    surface_noise_std: 0.02                 # m，表面噪声标准差
+    center_noise_std: 0.02                  # m，中心噪声标准差
+    detection_probability: 1.0              # 单帧检测概率
+    enable_occlusion: true                  # 是否模拟锥桶间视线遮挡
+    include_ground: true                    # 是否生成地面点
+    ground_points_min: 200                  # 每帧地面点下限
+    ground_points_max: 500                  # 每帧地面点上限
+    ground_z_std: 0.05                      # m，地面高度噪声标准差
+    lidar_height: 1.0                       # m，雷达离地高度
+    lidar_offset_x: 0.0                     # m，相对车体 X 偏移
+    lidar_offset_y: 0.0                     # m，相对车体 Y 偏移
+    lidar_offset_z: 1.0                     # m，相对车体 Z 偏移
+
+  # ---------- 状态桥接 simulation_bridge ----------
+  # 真值定位、map_frame、mission_mode_cmd 由顶层 launch 按模式派生注入。
+  simulation_bridge:
+    ground_truth_topic: /sim/ground_truth   # 车辆真值里程计
+    base_frame: base_link                   # 车体坐标系
+    publish_start_command: false            # 不发竞争 start 指令
+    publish_mission_mode_cmd: false         # 不发竞争任务模式指令
+    publish_emergency: false                # 不发竞争急停指令
+    manual_ready: false                     # RViz 点击 Publish Point 后才置就绪
+    timing_min_lap_duration: 1.0            # s，单圈最短计时，过滤误触发
+
+  # ---------- 模拟相机检测 simulated_stereo_detections ----------
+  simulated_stereo_detections:
+    publish_rate_hz: 20.0               # Hz，检测发布频率
+    max_range: 20.0                     # m，最大检测距离
+    seed: 7                             # 随机种子
+    depth_dropout_probability: 0.05     # 深度丢弃概率
+    color_error_probability: 0.0        # 颜色错误概率
+
+  # ---------- 模拟锥桶颜色 simulated_cone_colorizer ----------
+  simulated_cone_colorizer:
+    input_topic: /perception/lidar/cones_raw        # 检测输入
+    output_topic: /perception/lidar/cones           # 上色后输出
+    ground_truth_topic: /sim/ground_truth           # 位姿匹配用的真值
+    max_match_distance: 1.0     # m，锥桶与真值最大匹配距离
+    max_pose_age_sec: 0.2       # s，真值位姿最大允许时延
+    lidar_offset_x: 0.0         # m，雷达相对车体 X 偏移
+    lidar_offset_y: 0.0         # m，雷达相对车体 Y 偏移
+    pose_history_size: 400      # 位姿历史缓存长度
+
+  # ---------- 真值建图 track_truth_map_publisher ----------
+  track_truth_map_publisher:
+    map_topic: /mapping/cone_map                    # ConeMap 输出
+    visualization_topic: /mapping/cone_map_viz      # 可视化输出
+    map_frame: map                                  # 地图坐标系
+    mapping_laps: 1             # 建图圈数，达到后冻结
+    publish_rate_hz: 5.0        # Hz，发布频率

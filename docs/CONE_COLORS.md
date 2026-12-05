@@ -63,25 +63,20 @@ LW-DETR 后端也按训练约定直接使用 `0:red, 1:yellow, 2:blue`。
 
 ## 3. 红锥和橙锥调试
 
-在仓库根目录执行，首次升级先完成 [部署手册](DEPLOYMENT.md) 中的重新构建：
+实车根目录入口已随硬件调试旁路一并删除，当前只在仿真中检查颜色：
 
 ```bash
-# 当前模型红锥：只看本帧位置和 XYZ，不累积地图
-./start_hardware_fusion.sh --skip-build --debug-red --rviz
+# 只补颜色，保留在线 LiDAR 坐标、去重和建图
+./start_simulator.sh --rviz use_simulated_cone_colors:=true
 
-# 实际橙锥类别：需要能提供 ORANGE=3 的输入
-./start_hardware_fusion.sh --skip-build --debug-orange --rviz
-
-# 正常感知与累积建图
-./start_hardware_fusion.sh --skip-build --rviz
+# YAML 真值锥桶，隔离规划/控制
+./start_simulator.sh --rviz use_track_truth_map:=true
 ```
 
-两种调试模式要求 C++ 融合后端，不能同时启用。它们分别选择
-`hardware_debug_red.rviz` / `hardware_debug_orange.rviz`，发布
-`/perception/debug/red_*` / `/perception/debug/orange_*`，并停用 cone_map_builder。
-每帧清除旧标记，标记 0.25 s 过期；优先相机引导原始点云局部聚类，失败时可使用正常
-融合输出。当前三类模型下橙锥调试没有目标是预期结果，不能把红锥改成橙锥来填充。
-若自定义 field YAML 启用了某个调试模式，恢复建图时需将对应开关设回 false。
+`use_simulated_cone_colors` 只复制 `color`；坐标、去重、命中次数和闭环仍来自在线链路，
+不能用于评价感知或建图。`detection_fusion` 包内的 `hardware_debug_*.rviz`、
+`/perception/debug/red_*` 和 `/perception/debug/orange_*` 话题仍保留在源码中，
+但已无根目录入口，本轮不启用。
 
 ## 4. 旧配置与数据迁移
 

@@ -17,6 +17,9 @@
 **.pyd
 **/.pytest_cache/
 **/.mypy_cache/
+**/.ruff_cache/
+**/*.egg-info/
+**/.ros/
 
 # IDE
 **/.vscode/
@@ -45,9 +48,8 @@ wuta_gui/logs/
 *.log
 logs/
 
-# wuta_gui params (keep only default_params.yaml)
-wuta_gui/params/*.yaml
-!wuta_gui/params/default_params.yaml
+# Simulator run logs
+wuta_logs/
 
 # wuta_gui cache
 wuta_gui/__pycache__/
