@@ -67,3 +67,6 @@ wuta_gui/__pycache__/
 Ipopt-3.12.7/
 HRT-D/
 .hardware_deps/
+
+# TRAE local rules
+.trae/rules/

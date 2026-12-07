@@ -56,8 +56,8 @@ modules:
     cr: 200000.0             # N/rad，后轴侧偏刚度
     friction_coeff: 1.2      # 轮胎附着系数 μ
     tau_steer: 0.1           # s，转向执行器一阶时间常数
-    max_accel: 5.0           # m/s^2，最大加速度
-    max_decel: 5.0           # m/s^2，最大减速度
+    max_accel: 9.5           # m/s^2，最大加速度
+    max_decel: 12.0           # m/s^2，最大减速度
     v_kin_thresh: 1.0        # m/s，低速运动学 / 高速动力学切换阈值
 
   # ---------- CAN 模拟 can_simulator ----------
