@@ -44,7 +44,7 @@ WUTA/
 4. 默认定位链：INS → KISS-ICP（`/kiss/odometry`）→ EKF → localization\_manager，最终发布 `/localization/pose` 与动态 `odom -> base_link` TF。
 5. 启用 `launch_fsd` 时，WUTA-FSD 按数据流顺序启动：`lidar_detection` → `cone_map_builder` → `boundary_detector` → `mission_manager` → `path_generator` → `controller`。
 
-`simulation_bridge` 负责就绪状态、计时与延迟；出发/模式/急停由 `can_interface` 从 `0x1E4`/`0x501` 报文解析。`mission_manager` 是 `/system/mission_state` 的唯一发布者。真值 pose/TF 仅在 `use_ground_truth_localization:=true` 时由 bridge 发布。完整话题、消息与 QoS 定义见 [docs/ROS\_INTERFACE.md](docs/ROS_INTERFACE.md)。
+`simulation_bridge` 负责就绪状态、计时与延迟；出发/模式/急停由 `can_interface` 从 `0x1E4`/`0x501` 报文解析。`mission_manager` 是 `/system/mission_state` 的唯一发布者。真值 pose/TF 仅在 `use_ground_truth_localization:=true` 时由 bridge 发布。完整话题、消息与 QoS 定义见 [docs/explanation/ARCHITECTURE.md](docs/explanation/ARCHITECTURE.md)。
 
 ## 依赖与环境
 
@@ -88,48 +88,33 @@ conda activate wuta-sim
 
 ## 参数配置
 
-FSD 与 SIM 的参数来源相互独立，分别维护。
-
-### FSD 参数
-
-- 位置：`WUTA-FSD/ros2_ws/src/<模块>/config/*.yaml`，例如 `planning/path_generator/config/path_generator.yaml`、`control/controller/config/controller.yaml`。
-- 加载方式：`simulator_bringup` 启动 FSD 节点时，直接加载各包 share 目录下的 YAML，根目录 `config/simulator_defaults.yaml` **不会覆盖 FSD 参数**。
-- 仅少量运行时参数由 launch 注入，如 `mission_manager` 的 `mission_mode`、`path_generator` 的 `record.run_dir`、建图输入话题等。
-- 修改 YAML 后重启对应节点或整套仿真即可生效；使用 `--symlink-install` 构建时无需重新编译。
-- 圈数完成判定唯一来源是 `system/mission_manager/config/mission_manager.yaml`，仿真侧只统计真值圈次用于对照。
-
-### SIM 参数
-
-- 各模拟器包的 `config/*.yaml` 是独立 `ros2 launch` 时的默认值。
-- 统一入口为根目录 [config/simulator_defaults.yaml](config/simulator_defaults.yaml)，`start_simulator.sh` 启动时按 `modules` 段合并覆盖各包默认值；`launch_arguments` 段只保留启动编排项（启动哪些链路、RViz、启动间隔）。`modules` 中出现模块 YAML 不存在的键会直接报错。
-- 合并结果会写成运行目录下的参数快照，再通过 `vehicle_config`、`can_config`、`ins_config`、`lidar_config`、`bringup_config` 传给 `simulator.launch.py`。
-- `channel`、`mission_mode`、`auto_start` 等 CAN 运行时参数统一在 `modules.can_simulator` 段维护。
-
-覆盖方式：
-
-```bash
-# 命令行 name:=value 优先级最高，模块参数会自动合并回 modules
-./start_simulator.sh track_file:=skidpad mission_mode:=skidpad
-./start_simulator.sh auto_start:=false
-
-# 使用另一份配置文件
-./start_simulator.sh --config /path/to/simulator_defaults.yaml --rviz
-```
-
-车辆起点由所选赛道 YAML 的 `track.start_pose` 决定，不通过启动参数传入。
+- **FSD**：直接改 `WUTA-FSD/ros2_ws/src/<模块>/config/*.yaml`，例如 `planning/path_generator/config/path_generator.yaml`、`control/controller/config/controller.yaml`；根目录 `config/simulator_defaults.yaml` 不会覆盖这些参数。
+- **SIM**：改根目录 [config/simulator_defaults.yaml](config/simulator_defaults.yaml) 的 `modules` 段，`start_simulator.sh` 启动时合并覆盖各包默认值；也可用命令行 `name:=value` 临时覆盖。
+- **注意事项**：`modules` 中出现模块 YAML 不存在的键会直接报错；修改后重启节点或整套仿真生效；车辆起点由赛道 YAML 的 `track.start_pose` 决定；圈数由 FSD `system/mission_manager/config/mission_manager.yaml` 唯一决定。
 
 ## 快速开始
 
-首次克隆需带上子模块（共五个子仓库加两个递归子模块）：
+首次克隆需带上子模块，确保完整：
 
 ```bash
 git clone --recurse-submodules https://github.com/starry1N/WUTA.git
 cd WUTA
-# 已普通克隆过的补齐：
-git submodule update --init --recursive
 ```
 
-### CLI 启动（推荐）
+### GUI 启动（推荐）
+
+基于 PyQt5 的图形控制面板，提供构建、启动、状态/计时显示与急停：
+
+```bash
+# 依赖（首次）
+sudo apt update
+sudo apt install -y python3-pyqt5 python3-yaml fonts-noto-cjk  # 字体可选，避免中文乱码
+
+# 启动（需先完成一次构建，如 ./start_simulator.sh --build-only）
+python3 -m wuta_gui
+```
+
+### CLI 启动
 
 ```bash
 ./start_simulator.sh              # 增量构建并启动完整闭环
@@ -181,51 +166,31 @@ ros2 launch simulator_bringup simulator.launch.py launch_fsd:=false
 ros2 launch simulator_bringup simulator.launch.py launch_rviz:=true
 ```
 
-### 手动构建
-
-必须先完整构建并 source WUTA-FSD，再构建模拟器 overlay，`vehicle_model` 才能找到 `autoware_msgs`：
-
-```bash
-cd /path/to/WUTA/WUTA-FSD/ros2_ws
-colcon build --symlink-install
-source install/setup.bash
-
-cd ../../WUTA-SIM
-colcon build --base-paths . --symlink-install \
-  --packages-up-to simulator_bringup
-source install/setup.bash
-```
-
 ### RViz 可视化
 
-`--rviz` 等价于 `launch_rviz:=true`，加载 `WUTA-SIM/simulator_bringup/rviz/wuta_simulator.rviz`，Fixed Frame 为 `map`。主要显示项：
+`--rviz` 等价于 `launch_rviz:=true`，加载 `WUTA-SIM/simulator_bringup/rviz/wuta_simulator.rviz`，Fixed Frame 为 `map`。配置分两组：
 
-| Display                       | Topic                       |
-| ----------------------------- | --------------------------- |
-| `/sim/ground_truth`           | 车辆真值位置                      |
-| `/hesai/pandar`               | LiDAR 仿真点云（Best Effort QoS） |
-| `/sim/lidar/track_cones`      | 全量真值锥筒地图                    |
-| `/perception/lidar/cones_viz` | 感知检测锥筒                      |
-| `/mapping/cone_map_viz`       | 建图后的全局锥筒地图                  |
-| `/planning/centerline_viz`    | 规划中心线                       |
-| `/control/target_viz`         | 控制目标/预瞄点                    |
+**Simulation（仿真真值）**
 
-点云不显示时优先检查该 Display 的 Reliability Policy 是否为 `Best Effort`；出现 `No transform from [lidar] to [map]` 时先确认仿真仍在运行并检查 TF 链。
+| Display | Topic |
+| --- | --- |
+| Simulated LiDAR | `/hesai/pandar`（Best Effort QoS） |
+| Ground Truth | `/sim/ground_truth` |
+| Visible Cones | `/sim/lidar/visible_cones` |
+| Loaded Track Cones | `/sim/lidar/track_cones` |
 
-### GUI 启动
+**FSD Pipeline（算法输出，须启用 `launch_fsd`）**
 
-基于 PyQt5 的图形控制面板，提供构建、启动、状态/计时显示与急停：
+| Display | Topic |
+| --- | --- |
+| Perception Cones | `/perception/lidar/cones_viz` |
+| Cone Map | `/mapping/cone_map_viz` |
+| Centerline | `/planning/centerline_viz` |
+| Control Target | `/control/target_viz` |
+| Final Waypoints | `/planning/final_waypoints_viz` |
+| Driven Trajectory | `/planning/driven_trajectory_viz` |
 
-```bash
-# 依赖（首次）
-sudo apt update
-sudo apt install -y python3-pyqt5 python3-yaml fonts-noto-cjk  # 字体可选，避免中文乱码
-
-# 启动（需先完成一次构建，如 ./start_simulator.sh --build-only）
-python3 -m wuta_gui
-```
-
-使用流程：**构建页**选择构建模式并开始构建 → **启动页**选择任务模式（高速循迹 / 八字绕环 / 直线加速，对应 Trackdrive / Skidpad / Acceleration）与赛道文件，勾选 RViz、自动发车后点击"启动仿真"。运行中可用"急停"直接制动，或用"传感器失效"模拟 `0x301` 心跳丢失验证急停逻辑；顶栏实时显示车速、位姿，以及圈时 / 八字绕环分段 / 直线加速计时。
+点云不显示时检查该 Display 的 Reliability Policy 是否为 `Best Effort`；出现 `No transform from [lidar] to [map]` 时先确认仿真仍在运行并检查 TF 链。
 
 ## 日志系统
 
@@ -250,64 +215,14 @@ wuta_logs/
     └── map/cone_map.yaml       # 建图输出（仅在闭环完成时保存）
 ```
 
-## 开发与子模块
-
-主仓库只记录子模块的 commit 指针。开发流程：**先在子模块内提交推送，再回主仓库更新指针**。
-
-```bash
-# 1. 拉取最新代码（先主仓库后 sync + update，可正确应用子模块 URL 变更）
-git pull --no-recurse-submodules
-git submodule sync --recursive
-git submodule update --init --recursive
-
-# 2. 在子模块中开发（WUTA-FSD 用 mpc_test 分支，其余四个用 main）
-cd WUTA-SIM/vehicle_model
-git switch main
-# 修改代码并测试
-git add <修改的文件>
-git commit -m "describe the change"
-git push origin main
-
-# 3. 回主仓库提交指针
-cd /home/ubuntu22/WUTA
-git status                          # 确认只动了对应子模块
-git add WUTA-SIM/vehicle_model
-git commit -m "update vehicle model submodule"
-git push origin main
-```
-
-一次更新多个子模块时，先 `git diff --submodule=log` 检查指针变化再统一提交。不要在主仓库直接 `git add -A`，容易误加构建产物。
-
-只有在确实需要升级依赖版本时才用 `--remote`（它只移动本地指针，仍需提交推送主仓库）：
-
-```bash
-git submodule update --remote --merge WUTA-SIM/vehicle_model
-```
-
-常用状态检查：
-
-```bash
-git submodule foreach --recursive 'git status --short'
-git diff --submodule=log
-```
-
-运行时排障常用命令：
-
-```bash
-ros2 node list && ros2 topic list -t
-ros2 topic hz /hesai/pandar
-ros2 run tf2_tools view_frames
-```
-
 ## 文档索引
 
-| 文档                                              | 内容                       |
-| ----------------------------------------------- | ------------------------ |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)    | 系统架构与包依赖关系               |
-| [docs/ROS\_INTERFACE.md](docs/ROS_INTERFACE.md) | 全部话题、消息类型与 QoS 规范        |
-| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)      | 开发指南：构建、测试、颜色接口          |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)        | 部署与运行手册、版本升级说明           |
-| [docs/CONE\_COLORS.md](docs/CONE_COLORS.md)     | 锥桶颜色语义：模型、融合、建图与规划       |
-| [docs/SIM适配工作.md](docs/SIM适配工作.md)              | 仿真系统设计细节：日志、参数、CAN 一致性约束 |
-| [AGENTS.md](AGENTS.md)                          | 仓库结构与协作约定（面向 AI 辅助开发）    |
+完整文档地图与维护约定见 [docs/README.md](docs/README.md)。
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/explanation/ARCHITECTURE.md](docs/explanation/ARCHITECTURE.md) | 系统架构、数据流、节点职责与 ROS 接口 |
+| [docs/how-to/DEVELOPMENT.md](docs/how-to/DEVELOPMENT.md) | 开发与运行指南：构建、启动、参数、调试 |
+| [docs/proposals/FSAC2027\_CONE\_COLORS\_MIGRATION.md](docs/proposals/FSAC2027_CONE_COLORS_MIGRATION.md) | FSAC 2027 锥桶颜色方案迁移 |
+| [docs/proposals/VEHICLE\_URDF\_RVIZ.md](docs/proposals/VEHICLE_URDF_RVIZ.md) | 车辆 URDF 与 RViz 可视化设计稿 |
 

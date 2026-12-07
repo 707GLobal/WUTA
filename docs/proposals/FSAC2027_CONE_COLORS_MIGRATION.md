@@ -5,8 +5,8 @@
 升级后语义变为**蓝左、黄右、红起终区、橙起终线**。
 
 - 适用范围：`WUTA-FSD/`、`WUTA-SIM/`、`docs/`
-- 相关文档：[锥桶颜色：模型、融合、建图与规划](CONE_COLORS.md)、
-  [ROS 接口](ROS_INTERFACE.md)、[开发指南](DEVELOPMENT.md)、[部署手册](DEPLOYMENT.md)
+- 相关文档：[系统架构与接口](../explanation/ARCHITECTURE.md)、
+  [开发与运行指南](../how-to/DEVELOPMENT.md)
 - 建议分支：`feature/fsac2027-cone-colors`
 
 ---
@@ -24,11 +24,50 @@
 3. SIM 的赛道 YAML 统一为：
    `blue_cones=左边界`、`yellow_cones=右边界`、`red_cones=起终区小锥`、
    `orange_cones=起终线大锥`；废弃 `yellow_low_cones` / `yellow_high_cones`。
-4. 已知现状：
-   - `trackdrive.yaml` 与 `external_fsd_dataset_track_*.yaml` 已经是蓝左/黄右，主要补红/橙；
-   - `acceleration.yaml`、`skidpad.yaml` 仍是旧的红左/蓝右，需要颜色迁移。
+4. 现状基线见 §0.1：当前仓库仍完全按 2026 方案运行，迁移尚未开始。
 5. 只改赛道颜色、不改 FSD 配对逻辑，会导致规划把“红锥（起终区）”当成左边界，
    必须按本文同步改代码。
+
+---
+
+## 0.1 当前实现现状（2026-12-07）
+
+迁移尚未开始，运行时仍是 2026 方案：红=左、蓝=右，黄/橙为独立标记。
+
+**FSD 代码**
+
+| 模块 | 现状 |
+| --- | --- |
+| `wuta_msgs` | 枚举 `RED=0/YELLOW=1/BLUE=2/ORANGE=3/UNKNOWN=4`，无 `color_scheme` 版本字段 |
+| `boundary_detector` | `red_cones=左`、`blue_cones=右` 配对；黄/橙不参与中心线 |
+| `cone_map_builder` | 质量门槛为 `min_red_cones` / `min_blue_cones` / `min_map_color_balance`，结果写入 `ConeMap.quality_ok`；`assign_colors` 按传感器系 `y>=0→RED`、`y<0→BLUE` 兜底 |
+| `mission_manager` | 只消费 `ConeMap.quality_ok`，不做颜色数量判断 |
+| `localization_manager` | 负责定位门槛与 `/system/lap_count`，与颜色语义无关 |
+| `camera_detection` | `COLOR_NAMES=(red, yellow, blue, orange, unknown)`；模型类别为 `0:red, 1:yellow, 2:blue`，无 orange 类，橙色概率下标当前恒为 0 |
+
+**仿真赛道**（`WUTA-SIM/perception_simulation/tracks/`）
+
+| 文件 | 当前颜色分组 |
+| --- | --- |
+| `trackdrive.yaml` | `blue_cones=191`、`yellow_cones=191`、`orange_cones=2`（SIM 旧约定：蓝左/黄右） |
+| `external_fsd_dataset_track_1..9.yaml` | `blue_cones` + `yellow_cones` 两组，例如 track6 为 75/74 |
+| `skidpad.yaml` | `red_cones=29`、`blue_cones=29`、`yellow_low_cones=4`、`yellow_high_cones=4` |
+| `acceleration.yaml` | `red_cones=14`、`blue_cones=14`、`yellow_low_cones=42`、`yellow_high_cones=0` |
+
+**颜色进入 FSD 的路径**
+
+- `start_simulator.sh` 只对含 `yellow_cones` 的赛道做一次性转换 `blue→red`、`yellow→blue`，写入 `configs/sim/track.yaml`；`skidpad` / `acceleration` 使用 `yellow_low_cones` / `yellow_high_cones`，不触发该转换。
+- 默认链路不消费 YAML 颜色：`lidar_detection` 全部输出 `COLOR_UNKNOWN`，建图按传感器系 y 符号猜红/蓝；YAML 颜色只用于 RViz 真值 marker、`track_truth_map_publisher`（`use_track_truth_map=true`）和 `simulated_cone_colorizer`（`use_simulated_cone_colors=true`）。
+- SIM 加载器与真值/颜色节点已支持 `yellow_cones`、`yellow_low_cones`、`yellow_high_cones`、`orange_cones` 键，迁移时无需改加载逻辑，只需改文件内容与语义。
+
+**尚未完成**
+
+- 赛道 YAML 未改成 2027 四色角色；
+- `boundary_detector` 仍是红左/蓝右配对；
+- `cone_map_builder` 质量门槛仍是红/蓝；
+- 相机模型仍是三类，没有 orange；
+- 起终区红锥与起终线橙锥未落地；
+- `start_simulator.sh` 的旧颜色转换逻辑仍在，迁移后必须删除或重写。
 
 ---
 
@@ -95,8 +134,8 @@
 ### 2.1 消息层 `wuta_msgs`
 
 文件：
-- [`Cone.msg`](../WUTA-FSD/ros2_ws/src/common/wuta_msgs/msg/Cone.msg)
-- [`ConeMap.msg`](../WUTA-FSD/ros2_ws/src/common/wuta_msgs/msg/ConeMap.msg)
+- [`Cone.msg`](../../WUTA-FSD/ros2_ws/src/common/wuta_msgs/msg/Cone.msg)
+- [`ConeMap.msg`](../../WUTA-FSD/ros2_ws/src/common/wuta_msgs/msg/ConeMap.msg)
 
 只改注释，不改常量值：
 
@@ -113,7 +152,7 @@ Cone[] orange_cones  # 起终线大锥（双反光条，不是边界）
 
 ### 2.2 相机检测 `camera_detection`
 
-文件：[`yolo.py`](../WUTA-FSD/ros2_ws/src/perception/camera_detection/camera_detection/yolo.py)
+文件：[`yolo.py`](../../WUTA-FSD/ros2_ws/src/perception/camera_detection/camera_detection/yolo.py)
 
 现状：
 - `COLOR_NAMES = ('red', 'yellow', 'blue', 'orange', 'unknown')`（L15）；
@@ -136,7 +175,7 @@ Cone[] orange_cones  # 起终线大锥（双反光条，不是边界）
 
 ### 2.3 后融合 `detection_fusion`
 
-文件：[`detection_fusion_node_cpp.cpp`](../WUTA-FSD/ros2_ws/src/perception/detection_fusion/src/detection_fusion_node_cpp.cpp)
+文件：[`detection_fusion_node_cpp.cpp`](../../WUTA-FSD/ros2_ws/src/perception/detection_fusion/src/detection_fusion_node_cpp.cpp)
 
 颜色编号和概率数组顺序不变，因此**不需要改枚举逻辑**。需要做：
 
@@ -151,9 +190,9 @@ Cone[] orange_cones  # 起终线大锥（双反光条，不是边界）
 ### 2.4 建图 `cone_map_builder`
 
 文件：
-- [`cone_map_builder.cpp`](../WUTA-FSD/ros2_ws/src/mapping/cone_map_builder/src/cone_map_builder.cpp)
-- [`cone_map_builder.hpp`](../WUTA-FSD/ros2_ws/src/mapping/cone_map_builder/include/cone_map_builder/cone_map_builder.hpp)
-- [`cone_map_builder.yaml`](../WUTA-FSD/ros2_ws/src/mapping/cone_map_builder/config/cone_map_builder.yaml)
+- [`cone_map_builder.cpp`](../../WUTA-FSD/ros2_ws/src/mapping/cone_map_builder/src/cone_map_builder.cpp)
+- [`cone_map_builder.hpp`](../../WUTA-FSD/ros2_ws/src/mapping/cone_map_builder/include/cone_map_builder/cone_map_builder.hpp)
+- [`cone_map_builder.yaml`](../../WUTA-FSD/ros2_ws/src/mapping/cone_map_builder/config/cone_map_builder.yaml)
 
 #### 2.4.1 分组逻辑
 
@@ -227,8 +266,8 @@ return cone.position.y >= 0.0 ? COLOR_BLUE : COLOR_YELLOW;  // 仅直线赛项
 ### 2.5 边界检测 `boundary_detector`（改动最大）
 
 文件：
-- [`boundary_detector_node.cpp`](../WUTA-FSD/ros2_ws/src/planning/boundary_detector/src/boundary_detector_node.cpp)
-- [`boundary_detector.yaml`](../WUTA-FSD/ros2_ws/src/planning/boundary_detector/config/boundary_detector.yaml)
+- [`boundary_detector_node.cpp`](../../WUTA-FSD/ros2_ws/src/planning/boundary_detector/src/boundary_detector_node.cpp)
+- [`boundary_detector.yaml`](../../WUTA-FSD/ros2_ws/src/planning/boundary_detector/config/boundary_detector.yaml)
 
 原则：**blue=左、yellow=右；red/orange 不参与中心线配对。**
 
@@ -278,7 +317,7 @@ append_nearest_pairs(raw, map.yellow_cones, map.blue_cones,   true);
 
 ### 2.6 任务管理 `mission_manager`
 
-文件：[`mission_manager.cpp`](../WUTA-FSD/ros2_ws/src/system/mission_manager/src/mission_manager.cpp)
+文件：[`mission_manager.cpp`](../../WUTA-FSD/ros2_ws/src/system/mission_manager/src/mission_manager.cpp)
 
 - L306 日志 `red=%zu blue=%zu` → `blue=%zu yellow=%zu`；
 - 地图质量仍由 `ConeMap.quality_ok` 决定，任务机不重复做颜色数量判断；
@@ -288,7 +327,7 @@ append_nearest_pairs(raw, map.yellow_cones, map.blue_cones,   true);
 
 ### 2.7 规划 `path_generator`
 
-文件：[`path_generator_node.cpp`](../WUTA-FSD/ros2_ws/src/planning/path_generator/src/path_generator_node.cpp)
+文件：[`path_generator_node.cpp`](../../WUTA-FSD/ros2_ws/src/planning/path_generator/src/path_generator_node.cpp)
 
 - 不直接读取锥桶颜色，只消费 `/planning/centerline`；
 - 因此颜色改造完成后，`path_generator` 不需要改逻辑；
@@ -297,7 +336,7 @@ append_nearest_pairs(raw, map.yellow_cones, map.blue_cones,   true);
 
 ### 2.8 测试 `WUTA-FSD/ros2_ws/test`
 
-文件：[`test_cone_colors_ros.py`](../WUTA-FSD/ros2_ws/test/test_cone_colors_ros.py)
+文件：[`test_cone_colors_ros.py`](../../WUTA-FSD/ros2_ws/test/test_cone_colors_ros.py)
 
 需要更新/新增的用例：
 
@@ -456,7 +495,7 @@ dst.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
 
 #### 3.3.1 `lidar_simulator.py`
 
-文件：[`lidar_simulator.py`](../WUTA-SIM/perception_simulation/lidar_sim/lidar_simulator.py)
+文件：[`lidar_simulator.py`](../../WUTA-SIM/perception_simulation/lidar_sim/lidar_simulator.py)
 
 现状：
 - `CONE_SPECS`（L27-L78）已包含
@@ -491,7 +530,7 @@ dst.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
 
 #### 3.3.2 `lidar_sim_node.py`
 
-文件：[`lidar_sim_node.py`](../WUTA-SIM/perception_simulation/lidar_sim/lidar_sim_node.py)
+文件：[`lidar_sim_node.py`](../../WUTA-SIM/perception_simulation/lidar_sim/lidar_sim_node.py)
 
 - `_marker_color()`（L82 起）已区分 yellow/large_yellow/orange/red/blue；
 - 建议增加注释：`large_orange` 现在是起终线大锥，`small_red` 是起终区小锥；
@@ -500,7 +539,7 @@ dst.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
 
 #### 3.3.3 `simulated_cone_colorizer.py`
 
-文件：[`simulated_cone_colorizer.py`](../WUTA-SIM/simulator_bringup/simulator_bringup/simulated_cone_colorizer.py)
+文件：[`simulated_cone_colorizer.py`](../../WUTA-SIM/simulator_bringup/simulator_bringup/simulated_cone_colorizer.py)
 
 映射表（L85-L91）本身不需要改：
 `blue_cones→BLUE`、`yellow_cones→YELLOW`、`red_cones→RED`、`orange_cones→ORANGE`。
@@ -512,7 +551,7 @@ dst.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
 
 #### 3.3.4 `track_truth_map_publisher.py`
 
-文件：[`track_truth_map_publisher.py`](../WUTA-SIM/simulator_bringup/simulator_bringup/track_truth_map_publisher.py)
+文件：[`track_truth_map_publisher.py`](../../WUTA-SIM/simulator_bringup/simulator_bringup/track_truth_map_publisher.py)
 
 - 映射逻辑（L136-L155）不变；
 - 继续把 `yellow_low_cones` / `yellow_high_cones` 归入 `yellow_cones` 仅用于兼容，
@@ -522,7 +561,7 @@ dst.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
 
 #### 3.3.5 `simulated_stereo_detections.py`
 
-文件：[`simulated_stereo_detections.py`](../WUTA-SIM/simulator_bringup/simulator_bringup/simulated_stereo_detections.py)
+文件：[`simulated_stereo_detections.py`](../../WUTA-SIM/simulator_bringup/simulator_bringup/simulated_stereo_detections.py)
 
 当前颜色错误模拟只交换 `RED ↔ BLUE`（L76-L78）。新方案应改为：
 
@@ -534,7 +573,7 @@ dst.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
 
 ### 3.4 仿真测试
 
-- [`test_lidar_core.py`](../WUTA-SIM/perception_simulation/tests/test_lidar_core.py)
+- [`test_lidar_core.py`](../../WUTA-SIM/perception_simulation/tests/test_lidar_core.py)
   - `test_skidpad_uses_four_cone_classes_and_sizes`（L174 起）：迁移后不再有
     `small_red=29` / `small_blue=29` 的旧数量，改为 `small_blue=29`、`small_yellow=29`、
     `small_red=4`、`large_orange=4`；尺寸断言改为 0.35×0.35×0.70（orange）。
@@ -543,7 +582,7 @@ dst.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
     增加 `reflective_bands` 断言（如果实现）。
   - `test_yaml_colors_and_ids_survive_scan`（L248 起）：继续验证颜色透传，
     可增加 `orange` 大锥的尺寸断言。
-- [`test_simulated_cone_colorizer.py`](../WUTA-SIM/simulator_bringup/test/test_simulated_cone_colorizer.py)
+- [`test_simulated_cone_colorizer.py`](../../WUTA-SIM/simulator_bringup/test/test_simulated_cone_colorizer.py)
   - 字段→颜色映射保持不变；
   - 把示例赛道改成新语义（blue 左/yellow 右/red 区域/orange 线）；
   - 增加旧 `yellow_low_cones` 触发弃用告警的用例。
@@ -649,7 +688,7 @@ blue 应在左侧（叉积 z>0）、yellow 应在右侧（叉积 z<0）。
 - [ ] trackdrive/外部数据集补起终区红锥和起终线橙锥（按需）；
 - [ ] 仿真测试通过；
 - [ ] FSD 颜色回归测试通过；
-- [ ] `docs/CONE_COLORS.md`、`docs/ROS_INTERFACE.md` 同步更新。
+- [ ] `docs/explanation/ARCHITECTURE.md` 同步更新。
 
 ---
 
@@ -674,28 +713,27 @@ blue 应在左侧（叉积 z>0）、yellow 应在右侧（叉积 z<0）。
 
 | 模块 | 文件 | 改动 |
 | --- | --- | --- |
-| 消息 | [`Cone.msg`](../WUTA-FSD/ros2_ws/src/common/wuta_msgs/msg/Cone.msg) | 注释/语义；可选 scheme |
-| 消息 | [`ConeMap.msg`](../WUTA-FSD/ros2_ws/src/common/wuta_msgs/msg/ConeMap.msg) | 分组注释；可选 `color_scheme` |
-| 相机 | [`yolo.py`](../WUTA-FSD/ros2_ws/src/perception/camera_detection/camera_detection/yolo.py) | 四类模型；LW-DETR 扩展 |
-| 融合 | [`detection_fusion_node_cpp.cpp`](../WUTA-FSD/ros2_ws/src/perception/detection_fusion/src/detection_fusion_node_cpp.cpp) | 颜色门限/调试语义 |
-| 建图 | [`cone_map_builder.cpp`](../WUTA-FSD/ros2_ws/src/mapping/cone_map_builder/src/cone_map_builder.cpp) | 质量门槛、y 符号兜底 |
-| 建图 | [`cone_map_builder.yaml`](../WUTA-FSD/ros2_ws/src/mapping/cone_map_builder/config/cone_map_builder.yaml) | `min_blue_cones` / `min_yellow_cones` |
-| 建图 | [`cone_map_builder.hpp`](../WUTA-FSD/ros2_ws/src/mapping/cone_map_builder/include/cone_map_builder/cone_map_builder.hpp) | 默认值/成员名 |
-| 规划 | [`boundary_detector_node.cpp`](../WUTA-FSD/ros2_ws/src/planning/boundary_detector/src/boundary_detector_node.cpp) | 全部 red/blue → blue/yellow |
-| 规划 | [`boundary_detector.yaml`](../WUTA-FSD/ros2_ws/src/planning/boundary_detector/config/boundary_detector.yaml) | 注释/参数说明 |
-| 任务 | [`mission_manager.cpp`](../WUTA-FSD/ros2_ws/src/system/mission_manager/src/mission_manager.cpp) | 日志 blue/yellow |
-| 测试 | [`test_cone_colors_ros.py`](../WUTA-FSD/ros2_ws/test/test_cone_colors_ros.py) | 红/蓝 → 蓝/黄用例 |
-| 仿真 | [`lidar_simulator.py`](../WUTA-SIM/perception_simulation/lidar_sim/lidar_simulator.py) | ConeSpec 反光条元数据、弃用告警 |
-| 仿真 | [`lidar_sim_node.py`](../WUTA-SIM/perception_simulation/lidar_sim/lidar_sim_node.py) | 标记/注释 |
-| 仿真 | [`simulated_cone_colorizer.py`](../WUTA-SIM/simulator_bringup/simulator_bringup/simulated_cone_colorizer.py) | 注释/弃用提示 |
-| 仿真 | [`track_truth_map_publisher.py`](../WUTA-SIM/simulator_bringup/simulator_bringup/track_truth_map_publisher.py) | 注释/兼容说明 |
-| 仿真 | [`simulated_stereo_detections.py`](../WUTA-SIM/simulator_bringup/simulator_bringup/simulated_stereo_detections.py) | 颜色混淆对改为 BLUE↔YELLOW、RED↔ORANGE |
-| 赛道 | [`acceleration.yaml`](../WUTA-SIM/perception_simulation/tracks/acceleration.yaml) | 红/蓝交换、红区、橙线 |
-| 赛道 | [`skidpad.yaml`](../WUTA-SIM/perception_simulation/tracks/skidpad.yaml) | 旧 blue→yellow、旧 red→blue、yellow_low→red、yellow_high→orange |
-| 赛道 | [`trackdrive.yaml`](../WUTA-SIM/perception_simulation/tracks/trackdrive.yaml) | 已是新方案，补 red |
+| 消息 | [`Cone.msg`](../../WUTA-FSD/ros2_ws/src/common/wuta_msgs/msg/Cone.msg) | 注释/语义；可选 scheme |
+| 消息 | [`ConeMap.msg`](../../WUTA-FSD/ros2_ws/src/common/wuta_msgs/msg/ConeMap.msg) | 分组注释；可选 `color_scheme` |
+| 相机 | [`yolo.py`](../../WUTA-FSD/ros2_ws/src/perception/camera_detection/camera_detection/yolo.py) | 四类模型；LW-DETR 扩展 |
+| 融合 | [`detection_fusion_node_cpp.cpp`](../../WUTA-FSD/ros2_ws/src/perception/detection_fusion/src/detection_fusion_node_cpp.cpp) | 颜色门限/调试语义 |
+| 建图 | [`cone_map_builder.cpp`](../../WUTA-FSD/ros2_ws/src/mapping/cone_map_builder/src/cone_map_builder.cpp) | 质量门槛、y 符号兜底 |
+| 建图 | [`cone_map_builder.yaml`](../../WUTA-FSD/ros2_ws/src/mapping/cone_map_builder/config/cone_map_builder.yaml) | `min_blue_cones` / `min_yellow_cones` |
+| 建图 | [`cone_map_builder.hpp`](../../WUTA-FSD/ros2_ws/src/mapping/cone_map_builder/include/cone_map_builder/cone_map_builder.hpp) | 默认值/成员名 |
+| 规划 | [`boundary_detector_node.cpp`](../../WUTA-FSD/ros2_ws/src/planning/boundary_detector/src/boundary_detector_node.cpp) | 全部 red/blue → blue/yellow |
+| 规划 | [`boundary_detector.yaml`](../../WUTA-FSD/ros2_ws/src/planning/boundary_detector/config/boundary_detector.yaml) | 注释/参数说明 |
+| 任务 | [`mission_manager.cpp`](../../WUTA-FSD/ros2_ws/src/system/mission_manager/src/mission_manager.cpp) | 日志 blue/yellow |
+| 测试 | [`test_cone_colors_ros.py`](../../WUTA-FSD/ros2_ws/test/test_cone_colors_ros.py) | 红/蓝 → 蓝/黄用例 |
+| 仿真 | [`lidar_simulator.py`](../../WUTA-SIM/perception_simulation/lidar_sim/lidar_simulator.py) | ConeSpec 反光条元数据、弃用告警 |
+| 仿真 | [`lidar_sim_node.py`](../../WUTA-SIM/perception_simulation/lidar_sim/lidar_sim_node.py) | 标记/注释 |
+| 仿真 | [`simulated_cone_colorizer.py`](../../WUTA-SIM/simulator_bringup/simulator_bringup/simulated_cone_colorizer.py) | 注释/弃用提示 |
+| 仿真 | [`track_truth_map_publisher.py`](../../WUTA-SIM/simulator_bringup/simulator_bringup/track_truth_map_publisher.py) | 注释/兼容说明 |
+| 仿真 | [`simulated_stereo_detections.py`](../../WUTA-SIM/simulator_bringup/simulator_bringup/simulated_stereo_detections.py) | 颜色混淆对改为 BLUE↔YELLOW、RED↔ORANGE |
+| 赛道 | [`acceleration.yaml`](../../WUTA-SIM/perception_simulation/tracks/acceleration.yaml) | 红/蓝交换、红区、橙线 |
+| 赛道 | [`skidpad.yaml`](../../WUTA-SIM/perception_simulation/tracks/skidpad.yaml) | 旧 blue→yellow、旧 red→blue、yellow_low→red、yellow_high→orange |
+| 赛道 | [`trackdrive.yaml`](../../WUTA-SIM/perception_simulation/tracks/trackdrive.yaml) | 已是新方案，补 red |
 | 赛道 | `external_fsd_dataset_track_*.yaml` | 已是蓝左/黄右，按需补红/橙 |
-| 文档 | [`CONE_COLORS.md`](CONE_COLORS.md) | 全文按 2027 语义重写 |
-| 文档 | [`ROS_INTERFACE.md`](ROS_INTERFACE.md) | ConeMap 分组、boundary/mission 说明 |
+| 文档 | [`ARCHITECTURE.md`](../explanation/ARCHITECTURE.md) | 颜色分层约定、ConeMap 分组、boundary/mission 说明 |
 
 ---
 
@@ -709,7 +747,7 @@ blue 应在左侧（叉积 z>0）、yellow 应在右侧（叉积 z<0）。
 6. 改 SIM 仿真器元数据和测试；
 7. 重训相机模型并替换 engine；
 8. 按第 5 节做仿真与实车验收；
-9. 更新 `CONE_COLORS.md`、`ROS_INTERFACE.md`，并在 PR 中注明规则版本。
+9. 更新 `ARCHITECTURE.md`，并在 PR 中注明规则版本。
 
 如果时间紧，至少先完成 1~5 和第 7 步的模型准备；第 3 步不做完，FSD 会在新颜色赛道上
 出现“红锥当左边界、黄色右边界被忽略”的系统性错误。

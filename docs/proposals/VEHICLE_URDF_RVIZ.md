@@ -444,7 +444,7 @@ base_link
 | 7 | `WUTA-SIM/vehicle_model/src/vehicle_model/package.xml` | 增加 `robot_state_publisher`、`xacro`、`sensor_msgs` 依赖 |
 | 8 | `WUTA-SIM/simulator_bringup/rviz/wuta_simulator.rviz` | 增加 `RobotModel` display，订阅 `/robot_description` |
 | 9 | `WUTA-SIM/simulator_bringup/package.xml` | 如果 `robot_state_publisher` 改在 simulator 侧启动，则增加依赖；本方案在 vehicle_model 侧启动，可不改 |
-| 10 | `docs/ROS_INTERFACE.md` | 按仓库规范补充 `/robot_description`、`/joint_states` 和新 TF 链 |
+| 10 | `docs/explanation/ARCHITECTURE.md` | 按仓库规范补充 `/robot_description`、`/joint_states` 和新 TF 链 |
 
 ### 7.1 `vehicle_model.launch.py` 增加 robot_state_publisher
 
@@ -660,4 +660,4 @@ ros2 run tf2_tools view_frames
 - [ ] 直行时四轮滚动方向正确，转向时前轮偏转方向与车辆实际转向一致。
 - [ ] 不发布重复的 `base_link`、`lidar`、相机或 `map/odom` TF。
 - [ ] 关闭 RViz 后其余仿真、感知、控制链路不受影响。
-- [ ] `docs/ROS_INTERFACE.md` 已补充 `/robot_description`、`/joint_states` 和新增 TF。
+- [ ] `docs/explanation/ARCHITECTURE.md` 已补充 `/robot_description`、`/joint_states` 和新增 TF。

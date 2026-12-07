@@ -383,12 +383,12 @@ class LaunchPage(QWidget):
         )
 
         if reply == QMessageBox.Yes:
-            # 通过主窗口的 system_subscriber 发送急停信号
+            # 通过主窗口的 system_subscriber 走 CAN 急停链路
             main_window = self._find_main_window()
             if main_window and hasattr(main_window, 'system_subscriber'):
                 if not main_window._ensure_ros_ready():
                     return
-                main_window.system_subscriber.publish_emergency()
+                main_window.system_subscriber.publish_can_res_command(16)
             # 不停止仿真进程，仅让车辆制动
             if main_window:
                 main_window._set_bottom("🛑 急停已触发，车辆已制动", 'danger')
