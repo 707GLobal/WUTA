@@ -1,3 +1,7 @@
+> 本工作副本已迁入原 controller 的 LTV-MPC，默认启用。
+> 参数：`WUTA-FSD/ros2_ws/src/control/controller/config/controller.yaml` 的 `mpc`。
+> 构建和验证说明：[MPC 使用说明](WUTA-FSD/ros2_ws/src/control/controller/README.md)。
+
 # WUTA 仿真系统
 
 ![Ubuntu](https://img.shields.io/badge/Ubuntu-22.04%20LTS-orange)

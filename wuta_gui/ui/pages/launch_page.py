@@ -72,6 +72,8 @@ class LaunchPage(QWidget):
         mode_group = self._create_mode_group()
         layout.addWidget(mode_group)
 
+        layout.addWidget(self._create_controller_group())
+
         # 赛道选择
         track_group = self._create_track_group()
         layout.addWidget(track_group)
@@ -115,6 +117,22 @@ class LaunchPage(QWidget):
 
         layout.addStretch()
 
+        return group
+
+    def _create_controller_group(self) -> QGroupBox:
+        group = QGroupBox("控制算法")
+        group.setStyleSheet(groupbox_style())
+        layout = QVBoxLayout(group)
+        self.controller_combo = QComboBox()
+        self.controller_combo.setStyleSheet(combo_style())
+        self.controller_combo.addItem("MPC（模型预测控制）", "mpc")
+        self.controller_combo.addItem("Pure Pursuit + PID", "pure_pursuit")
+        layout.addWidget(self.controller_combo)
+        hint = QLabel("启动前选择；切换算法需停止后重新启动仿真。")
+        hint.setFont(font(FONT_SMALL))
+        hint.setStyleSheet(f"color: {COLORS['text_secondary']};")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
         return group
 
     def _create_track_group(self) -> QGroupBox:
@@ -329,6 +347,7 @@ class LaunchPage(QWidget):
 
         params = {
             "mission_mode": mode,
+            "controller_algorithm": self.controller_combo.currentData(),
             "track_file": track_file,
             "launch_rviz": self.rviz_check.isChecked(),
             "auto_start": self.auto_start_check.isChecked(),
@@ -343,12 +362,10 @@ class LaunchPage(QWidget):
             )
             return
 
-        # 发射信号
-        self.launch_requested.emit(params)
-
-        # 更新按钮状态
+        # 先更新状态，让启动失败回调可以恢复控件。
         self.launch_button.setEnabled(False)
         self.stop_button.setEnabled(True)
+        self.launch_requested.emit(params)
 
     def _is_track_mode_matched(self, mode: int, track_name: str) -> bool:
         """检查赛道是否与任务模式匹配"""

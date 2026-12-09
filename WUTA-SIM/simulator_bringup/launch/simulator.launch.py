@@ -432,7 +432,15 @@ def generate_launch_description():
         parameters=[
             PathJoinSubstitution(
                 [FindPackageShare("controller"), "controller.yaml"]
-            )
+            ),
+            {
+                "mpc.enabled": ParameterValue(
+                    PythonExpression([
+                        "'", LaunchConfiguration("controller_algorithm"), "' == 'mpc'"
+                    ]),
+                    value_type=bool,
+                ),
+            }
         ],
         output="screen",
         condition=launch_fsd,
@@ -462,6 +470,11 @@ def generate_launch_description():
     return LaunchDescription(
         [
             DeclareLaunchArgument("use_detection_fusion", default_value="false", choices=["true", "false"]),
+            DeclareLaunchArgument(
+                "controller_algorithm", default_value="mpc",
+                choices=["mpc", "pure_pursuit"],
+                description="Driving controller: MPC or Pure Pursuit with speed PID.",
+            ),
             DeclareLaunchArgument("can_device", default_value="vcan0"),
             DeclareLaunchArgument("record_run_dir", default_value=""),
             DeclareLaunchArgument("map_save_path", default_value=""),

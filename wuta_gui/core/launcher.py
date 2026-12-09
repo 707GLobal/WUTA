@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Dict, Any
@@ -40,6 +41,9 @@ class Launcher(QObject):
         self.log_file: Optional[str] = None
         self._command_text = ""
         self._started_at = ""
+        self.last_error = ""
+        self.bootstrap_log_file = None
+        self._stop_requested = False
 
     def launch(self, params: Dict[str, Any]) -> bool:
         """
@@ -54,11 +58,17 @@ class Launcher(QObject):
         cmd = self._build_command(params)
 
         # GUI 日志写入 WUTA_RUN_DIR/sim_modules/gui.log，运行目录由启动脚本输出。
-        self.log_file = None
+        self.last_error = ""
+        self._stop_requested = False
         self._command_text = " ".join(cmd)
         self._started_at = datetime.now().isoformat()
 
         try:
+            log_dir = self.wuta_root / "logs" / "gui"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            self.bootstrap_log_file = str(
+                log_dir / f"launch_{datetime.now():%Y%m%d_%H%M%S_%f}.log")
+            self.log_file = self.bootstrap_log_file
             self.process = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -82,13 +92,13 @@ class Launcher(QObject):
 
             # 启动日志读取线程
             self.log_thread = threading.Thread(target=self._read_logs, daemon=True)
-            self.log_thread.start()
-
             self.process_started.emit(self.process.pid)
+            self.log_thread.start()
 
             return True
 
         except Exception as e:
+            self.last_error = str(e)
             print(f"启动失败: {e}", file=sys.stderr)
             return False
     
@@ -123,6 +133,11 @@ class Launcher(QObject):
                 track_val = Path(track_val).stem
             args.append(f"track_file:={track_val}")
         
+        algorithm = params.get('controller_algorithm', 'mpc')
+        if algorithm not in ('mpc', 'pure_pursuit'):
+            raise ValueError(f"Unknown controller algorithm: {algorithm}")
+        args.append(f"controller_algorithm:={algorithm}")
+
         # 定位模式
         localization = params.get('localization_mode', 'ekf')
         args.append(f"use_ground_truth_localization:={'true' if localization == 'truth' else 'false'}")
@@ -157,11 +172,18 @@ class Launcher(QObject):
             return
 
         log_handle = None
+        tail = deque(maxlen=20)
+        bootstrap = open(self.bootstrap_log_file, "a", encoding="utf-8")
+        bootstrap.write(f"# Command: {self._command_text}\n# Started: {self._started_at}\n\n")
         try:
             for line in iter(self.process.stdout.readline, ''):
                 if not line:
                     continue
                 stripped = line.strip()
+                bootstrap.write(line)
+                bootstrap.flush()
+                if stripped:
+                    tail.append(stripped)
 
                 if log_handle is None:
                     if stripped.startswith("WUTA_RUN_DIR="):
@@ -184,15 +206,23 @@ class Launcher(QObject):
                     log_handle.write(stripped + "\n")
                     log_handle.flush()
         finally:
+            bootstrap.close()
             if log_handle:
                 log_handle.close()
 
-        # 进程结束
+        # 在运行目录生成前退出的错误也必须显示并保存。
         self.process.wait()
+        if self.process.returncode != 0 and not self._stop_requested:
+            self.last_error = "\n".join(tail)
+        state = self._load_state()
+        if state:
+            state.update(status="stopped", exit_code=self.process.returncode)
+            self._save_state(state)
         self.process_finished.emit(self.process.returncode)
     
     def stop(self):
         """停止仿真"""
+        self._stop_requested = True
         if self.process and self.process.poll() is None:
             try:
                 # 发送 SIGTERM 到进程组

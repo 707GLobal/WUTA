@@ -427,9 +427,12 @@ class MainWindow(QMainWindow):
 
     def _on_launch_requested(self, params: dict):
         if not self._ensure_ros_ready():
+            self.launch_page.on_simulation_stopped()
             return
         if not self.launcher.launch(params):
+            self.launch_page.on_simulation_stopped()
             self._set_bottom("启动失败", 'danger')
+            self._show_simulation_error()
 
     def _on_stop_requested(self):
         self.launcher.stop()
@@ -442,12 +445,15 @@ class MainWindow(QMainWindow):
         self._set_bottom("手动发车信号已发送", 'success')
 
     def _on_simulation_started(self, pid: int):
+        self.launch_page.controller_combo.setEnabled(False)
         self._set_bottom(f"  仿真运行中  (PID: {pid})", 'success')
         # 恢复 ROS 订阅
         self.system_subscriber.resume()
         self.timing_panel.start_race()
 
     def _on_simulation_finished(self, exit_code: int):
+        self.launch_page.controller_combo.setEnabled(True)
+        self.launch_page.on_simulation_stopped()
         self._set_bottom(f"  仿真已停止  (退出码: {exit_code})", 'warning')
         # 暂停 ROS 订阅，防止残留消息覆盖重置后的显示
         self.system_subscriber.pause()
@@ -461,6 +467,23 @@ class MainWindow(QMainWindow):
         self._accel_last_distance = 0.0
         self._accel_last_speed = 0.0
         self._last_mission_mode = None
+        if exit_code != 0 and self.launcher.last_error:
+            self._show_simulation_error()
+
+    def _show_simulation_error(self):
+        details = self.launcher.last_error or "启动进程异常退出，请查看启动日志。"
+        box = QMessageBox(self)
+        box.setWindowTitle("仿真启动失败")
+        box.setIcon(QMessageBox.Warning)
+        if "CAN interface" in details and "is missing" in details:
+            box.setText("缺少虚拟 CAN 接口，仿真尚未启动。")
+            box.setInformativeText("请在终端执行下方命令，再重新启动仿真：\n\n" + details)
+        else:
+            box.setText("仿真进程异常退出。")
+            box.setInformativeText(details)
+        if self.launcher.log_file:
+            box.setDetailedText(f"完整启动日志：{self.launcher.log_file}")
+        box.exec_()
 
     def _set_bottom(self, text: str, status: str = 'normal'):
         color_map = {
