@@ -1,4 +1,4 @@
-> 本工作副本已迁入原 controller 的 LTV-MPC，默认启用。
+> 控制器已接入 LTV-MPC，正常驾驶固定使用 MPC。
 > 参数：`WUTA-FSD/ros2_ws/src/control/controller/config/controller.yaml` 的 `mpc`。
 > 构建和验证说明：[MPC 使用说明](WUTA-FSD/ros2_ws/src/control/controller/README.md)。
 

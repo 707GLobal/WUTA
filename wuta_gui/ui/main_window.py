@@ -445,14 +445,12 @@ class MainWindow(QMainWindow):
         self._set_bottom("手动发车信号已发送", 'success')
 
     def _on_simulation_started(self, pid: int):
-        self.launch_page.controller_combo.setEnabled(False)
         self._set_bottom(f"  仿真运行中  (PID: {pid})", 'success')
         # 恢复 ROS 订阅
         self.system_subscriber.resume()
         self.timing_panel.start_race()
 
     def _on_simulation_finished(self, exit_code: int):
-        self.launch_page.controller_combo.setEnabled(True)
         self.launch_page.on_simulation_stopped()
         self._set_bottom(f"  仿真已停止  (退出码: {exit_code})", 'warning')
         # 暂停 ROS 订阅，防止残留消息覆盖重置后的显示

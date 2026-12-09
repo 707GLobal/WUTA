@@ -133,11 +133,6 @@ class Launcher(QObject):
                 track_val = Path(track_val).stem
             args.append(f"track_file:={track_val}")
         
-        algorithm = params.get('controller_algorithm', 'mpc')
-        if algorithm not in ('mpc', 'pure_pursuit'):
-            raise ValueError(f"Unknown controller algorithm: {algorithm}")
-        args.append(f"controller_algorithm:={algorithm}")
-
         # 定位模式
         localization = params.get('localization_mode', 'ekf')
         args.append(f"use_ground_truth_localization:={'true' if localization == 'truth' else 'false'}")
