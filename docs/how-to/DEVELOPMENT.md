@@ -125,7 +125,7 @@ FSD 与 SIM 的参数来源相互独立。
 - `simulator_bringup` 启动 FSD 节点时直接加载各包 share 下的 YAML；根目录
   `config/simulator_defaults.yaml` **不会覆盖 FSD 参数**。
 - 仅少量运行时参数由 launch 注入，如 `mission_manager` 的 `mission_mode`、
-  `path_generator` 的 `record.run_dir`。
+  `wuta_logger` 的 `record.run_dir`。
 - `--symlink-install` 下修改 YAML 后重启节点或整套仿真即可生效，无需重新编译。
 
 ### 4.2 SIM 参数

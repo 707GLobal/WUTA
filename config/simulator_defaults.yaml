@@ -51,7 +51,7 @@ modules:
     dt: 0.02                 # s，积分步长（50 Hz）
     mass: 250.0              # kg，整车质量（含车手）
     iz: 300.0                # kg*m^2，横摆转动惯量
-    lf: 0.77                 # m，质心到前轴
+    lf: 0.807                # m，质心到前轴；与 controller.rear_length 对齐
     cf: 200000.0             # N/rad，前轴侧偏刚度
     cr: 200000.0             # N/rad，后轴侧偏刚度
     friction_coeff: 1.2      # 轮胎附着系数 μ

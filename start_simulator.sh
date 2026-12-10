@@ -657,10 +657,14 @@ for spec in \
   "planning:path_generator" \
   "control:controller" \
   "system:mission_manager" \
+  "system:wuta_logger" \
   "system:can_interface"; do
   category="${spec%%:*}"
   package="${spec##*:}"
-  prefix="$(ros2 pkg prefix "${package}" 2>/dev/null || true)"
+  prefix="${FSD_WS}/install/${package}"
+  if [[ ! -d "${prefix}/share/${package}" ]]; then
+    prefix="$(ros2 pkg prefix "${package}" 2>/dev/null || true)"
+  fi
   if [[ -n "${prefix}" && -d "${prefix}/share/${package}" ]]; then
     find "${prefix}/share/${package}" -type f -name "*.yaml" \
       -exec cp -n {} "${RUN_DIR}/configs/fsd/${category}/" \; 2>/dev/null || true
@@ -764,11 +768,33 @@ wuta_register_stack "${LAUNCH_PID}" simulator
 link_node_logs &
 LOG_LINKER_PID=$!
 
+update_run_status() {
+  local code="$1"
+  if [[ -z "${RUN_DIR}" ]]; then
+    return
+  fi
+  if [[ "${RUN_STATUS}" == "ok" ]]; then
+    RUN_STATUS="ok"
+  elif grep -q "→ FINISH" "${RUN_DIR}/log/launch.log" 2>/dev/null; then
+    # 任务已到 FINISH 后再停止，不能因为 SIGTERM 的退出码把整次运行标成 failed。
+    RUN_STATUS="finished"
+  elif [[ "${code}" -eq 0 ]]; then
+    RUN_STATUS="finished"
+  else
+    RUN_STATUS="failed"
+  fi
+  RUN_EXIT_CODE="${code}"
+  # 先落盘：GUI 停止时 2 s 后会 SIGKILL，不能等到 pkill/sleep 之后再写。
+  write_run_json "${RUN_STATUS}" "${RUN_EXIT_CODE}" "$(date -Iseconds)"
+  log_manager "exit code=${code} status=${RUN_STATUS}"
+}
+
 cleanup() {
   local code=$?
   local -a stack_pids=()
   local pid alive
   trap - EXIT INT TERM
+  update_run_status "${code}"
   echo ""
   echo "Stopping simulator and cleaning up background processes..."
   if [[ -n "${LOG_LINKER_PID}" ]]; then
@@ -807,18 +833,6 @@ cleanup() {
   done
   # 清理 launch 生成的临时参数文件
   rm -f /tmp/launch_params_* 2>/dev/null || true
-  if [[ -n "${RUN_DIR}" ]]; then
-    if [[ "${RUN_STATUS}" == "ok" ]]; then
-      RUN_STATUS="ok"
-    elif [[ "${code}" -eq 0 ]]; then
-      RUN_STATUS="finished"
-    else
-      RUN_STATUS="failed"
-    fi
-    RUN_EXIT_CODE="${code}"
-    write_run_json "${RUN_STATUS}" "${RUN_EXIT_CODE}" "$(date -Iseconds)"
-    log_manager "exit code=${code} status=${RUN_STATUS}"
-  fi
   exit ${code}
 }
 trap cleanup EXIT INT TERM

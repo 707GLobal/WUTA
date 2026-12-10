@@ -416,6 +416,22 @@ def generate_launch_description():
                     "path_generator.yaml",
                 ]
             ),
+        ],
+        output="screen",
+        condition=launch_fsd,
+    )
+    wuta_logger = Node(
+        package="wuta_logger",
+        executable="wuta_logger_node",
+        name="wuta_logger",
+        parameters=[
+            PathJoinSubstitution(
+                [
+                    FindPackageShare("wuta_logger"),
+                    "config",
+                    "wuta_logger.yaml",
+                ]
+            ),
             {
                 "record.run_dir": ParameterValue(
                     LaunchConfiguration("record_run_dir"), value_type=str
@@ -614,7 +630,11 @@ def generate_launch_description():
             ),
             _delayed(PythonExpression([delay, " * 4"]), cone_map_builder),
             _delayed(PythonExpression([delay, " * 5"]), boundary_detector),
-            _delayed(PythonExpression([delay, " * 6"]), path_generator),
+            _delayed(
+                PythonExpression([delay, " * 6"]),
+                path_generator,
+                wuta_logger,
+            ),
             _delayed(PythonExpression([delay, " * 7"]), controller),
         ]
     )
