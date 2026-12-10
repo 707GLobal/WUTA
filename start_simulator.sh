@@ -475,8 +475,8 @@ log_manager "run_id=${RUN_ID} mode=${RUN_MODE} can_device=${CAN_DEVICE}"
 
 cp -f "${CONFIG_FILE}" "${RUN_DIR}/configs/sim/simulator_defaults.yaml"
 
-# Track colors are converted once so every consumer reads the same file:
-# simulator tracks use blue=left/yellow=right, FSD expects red=left/blue=right.
+# Track colors now use the FSAC 2027 convention directly (blue=left/yellow=right),
+# so the file is copied unchanged; every consumer reads the same run snapshot.
 TRACK_SRC=""
 case "${TRACK_ARG}" in
   /*)
@@ -500,29 +500,7 @@ if [[ -z "${TRACK_SRC}" ]]; then
   echo "Track file not found: ${TRACK_ARG}" >&2
   exit 1
 fi
-python3 - "${TRACK_SRC}" "${RUN_DIR}/configs/sim/track.yaml" <<'PY'
-import sys
-
-import yaml
-
-source, destination = sys.argv[1], sys.argv[2]
-with open(source, encoding="utf-8") as stream:
-    data = yaml.safe_load(stream) or {}
-
-track = data.get("track", data)
-# Only trackdrive-style tracks use the simulator's blue/left + yellow/right
-# convention. acceleration/skidpad already ship FSD red/blue colors.
-if "yellow_cones" in track:
-    blue = track.pop("blue_cones", None)
-    yellow = track.pop("yellow_cones", None)
-    if yellow is not None:
-        track["blue_cones"] = yellow
-    if blue is not None:
-        track["red_cones"] = blue
-
-with open(destination, "w", encoding="utf-8") as stream:
-    yaml.safe_dump(data, stream, sort_keys=False, allow_unicode=True)
-PY
+cp -f "${TRACK_SRC}" "${RUN_DIR}/configs/sim/track.yaml"
 set_launch_arg "track_file:=${RUN_DIR}/configs/sim/track.yaml"
 
 set_launch_arg "record_run_dir:=${RUN_DIR}"
@@ -849,7 +827,9 @@ if [[ "${SMOKE}" -eq 1 ]]; then
   echo "Smoke check: waiting ${SMOKE_SECS}s for nodes to become ready..."
   sleep "${SMOKE_SECS}"
   SMOKE_TOPIC="/perception/lidar/cones"
-  if [[ "$(get_launch_arg_value use_detection_fusion false)" == "true" ]]; then
+  if [[ "$(get_launch_arg_value use_track_truth_map false)" == "true" ]]; then
+    SMOKE_TOPIC="/mapping/cone_map"
+  elif [[ "$(get_launch_arg_value use_detection_fusion false)" == "true" ]]; then
     SMOKE_TOPIC="/perception/fused/cones"
   fi
   SMOKE_OK=1

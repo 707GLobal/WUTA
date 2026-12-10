@@ -1,7 +1,8 @@
 # WUTA 开发与运行指南
 
-当前颜色接口为 RED=0、YELLOW=1、BLUE=2、ORANGE=3、UNKNOWN=4，赛道红左、蓝右。
-颜色语义见 [系统架构](../explanation/ARCHITECTURE.md#10-锥桶颜色在各层的约定)；
+当前颜色接口为 RED=0、YELLOW=1、BLUE=2、ORANGE=3、UNKNOWN=4，FSAC 2027 语义为
+蓝左、黄右、红起终区、橙起终线。默认仿真走真值注入（`use_track_truth_map:=true`），
+感知链路暂不启用。颜色语义见 [系统架构](../explanation/ARCHITECTURE.md#10-锥桶颜色在各层的约定)；
 修改颜色接口后必须重新构建消息消费者。
 
 本文覆盖环境、构建、启动、参数、调试与开发规范。当前仓库为软件仿真闭环，

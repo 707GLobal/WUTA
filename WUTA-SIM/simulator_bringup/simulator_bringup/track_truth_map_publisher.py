@@ -210,10 +210,13 @@ class TrackTruthMapPublisher(Node):
     def _publish(self) -> None:
         stamp = self.get_clock().now().to_msg()
         self.cone_map.is_closed = self.completed_laps >= self.mapping_laps
+        # The truth map replaces perception, so it also replaces the builder's
+        # quality verdict; FSD gates RACE on map_quality_ok.
+        self.cone_map.quality_ok = self.cone_map.is_closed
         if self.cone_map.is_closed and not self.closed_logged:
             self.closed_logged = True
             self.get_logger().info(
-                "Truth-color cone map closed after formal lap %d/%d"
+                "Truth-color cone map closed after formal lap %d/%d (quality=PASS)"
                 % (self.completed_laps, self.mapping_laps)
             )
         self.cone_map.header.stamp = stamp

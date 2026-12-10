@@ -193,10 +193,10 @@ wuta_msgs/msg/ConeArray
 
 wuta_msgs/msg/ConeMap
   std_msgs/Header header  # map
-  Cone[] red_cones       # 左边界
-  Cone[] blue_cones      # 右边界
-  Cone[] yellow_cones    # 独立黄色标记
-  Cone[] orange_cones    # 独立橙色标记
+  Cone[] red_cones       # 起终点区域小锥（不是边界）
+  Cone[] blue_cones      # 左边界
+  Cone[] yellow_cones    # 右边界
+  Cone[] orange_cones    # 起终线大锥（不是边界）
   Cone[] unknown_cones
   bool is_closed
   bool quality_ok        # 建图质量结论，供任务机 RACE 门控
@@ -300,12 +300,12 @@ FSD 参数不在该合并范围内，直接读取各包 `config/*.yaml`；Trackd
 | can_interface | `can.device`、`frames.*`、`go_gate.enabled`、`mode_cache.enabled` | `can.device` 由 `modules.can_simulator.channel` 派生；仿真同时传 `go_gate.enabled:=false`、`mode_cache.enabled:=false` |
 | lidar_simulator | `track_file`、topic/frame 名（string）、`publish_rate_hz`/FOV/范围/噪声（double）、点数（int）、开关（bool） | `config/lidar_simulator.yaml`；`track_file` 在 `modules.lidar_simulator` 维护，并派生给车辆起点与辅助节点 |
 | simulation_bridge | `ground_truth_topic`、`base_frame`、`manual_ready`（string/bool）；`publish_start_command`、`publish_mission_mode_cmd`、`publish_emergency`（bool）；`timing_min_lap_duration`（double）；`map_frame`、`mission_mode_cmd`、`publish_truth_localization` 由顶层 launch 注入 | `config/simulator_nodes.yaml`；提供仿真就绪/GO/急停/车检输入、真值计时、延迟、真值定位调试和状态显示；CAN 模式停发 start/mode/emergency；只统计真值圈次用于对照 |
-| track_truth_map_publisher | `map_topic`、`visualization_topic`、`map_frame`（string）；`mapping_laps`（int）、`publish_rate_hz`（double）；`track_file` 由顶层 launch 注入 | `config/simulator_nodes.yaml`；将 YAML 锥桶坐标/颜色转换为 ConeMap，模拟相机提供正确颜色；达到正式建图圈数后闭环，不发布 YAML 中心线 |
+| track_truth_map_publisher | `map_topic`、`visualization_topic`、`map_frame`（string）；`mapping_laps`（int）、`publish_rate_hz`（double）；`track_file` 由顶层 launch 注入 | `config/simulator_nodes.yaml`；默认 `use_track_truth_map:=true` 时把 YAML 锥桶坐标/颜色原样转换为 ConeMap（blue=左、yellow=右、red=起终区、orange=起终线）；达到正式建图圈数后闭环并写 `quality_ok=true`，不发布 YAML 中心线 |
 | simulated_cone_colorizer | `input_topic`、`output_topic`、`ground_truth_topic`（string）；`max_match_distance`、`max_pose_age_sec`、`lidar_offset_x/y`（double）；`pose_history_size`（int）；`track_file` 由顶层 launch 注入 | `config/simulator_nodes.yaml`；仅原有模拟颜色模式启动；与检测级后融合路径互斥 |
 | simulated_stereo_detections | `publish_rate_hz`、`max_range`、`seed`、`depth_dropout_probability`、`color_error_probability`；`track_file` 由顶层 launch 注入 | `config/simulator_nodes.yaml`；仅 `use_detection_fusion:=true` 时启动，向 `/perception/camera/cones` 发布模拟相机检测 |
 | lidar_detection_node | `detector_type`、topic 名、地面/体素/聚类/几何阈值（含 `ground_max_tilt_deg`）、`model_path` | `config/lidar_detection.yaml`；RANSAC 地面法向约束到雷达 Z 轴，避免室内墙面被当作地面 |
-| cone_map_builder | `merge_distance`、`consolidation_distance`、`min_hit_count`、`mapping_laps`、`min_red_cones`、`min_blue_cones`、`min_map_average_confidence`、`min_map_color_balance`、几何闭环阈值、`assign_colors`、`map_save_path`、`tf_lookup_timeout_sec`、`pending_detection_timeout_sec`、`max_pending_detections`、`localization_jump_*`、`use_latest_tf_fallback` | `config/cone_map_builder.yaml`；每帧关联兼容轨迹并记录同帧共视近邻；定位跳变时清空待处理检测并暂停融合；闭环后按红/蓝数量、平衡与平均置信度写入 `ConeMap.quality_ok`；默认只使用检测采样时刻 TF |
-| boundary_detector_node | 局部 lookahead/配对/Delaunay 参数；全局宽度、去重、几何邻域/切向一致性、最大段长/闭合距离、最小点数/覆盖率 | 只根据 ConeMap 与定位生成中心线；红左/蓝右配对，黄锥和橙锥不参与；失败时从红/蓝/未知锥估计局部切向并筛选横跨赛道锥桶对，再以同一质量门槛验收并冻结；不读取 YAML 中心线 |
+| cone_map_builder | `merge_distance`、`consolidation_distance`、`min_hit_count`、`mapping_laps`、`min_red_cones`、`min_blue_cones`、`min_map_average_confidence`、`min_map_color_balance`、几何闭环阈值、`assign_colors`、`map_save_path`、`tf_lookup_timeout_sec`、`pending_detection_timeout_sec`、`max_pending_detections`、`localization_jump_*`、`use_latest_tf_fallback` | `config/cone_map_builder.yaml`；真实感知模式使用：每帧关联兼容轨迹并记录同帧共视近邻；定位跳变时清空待处理检测并暂停融合；闭环后按红/蓝数量、平衡与平均置信度写入 `ConeMap.quality_ok`；默认只使用检测采样时刻 TF。默认真值注入模式不启动本节点 |
+| boundary_detector_node | 局部 lookahead/配对/Delaunay 参数；全局宽度、去重、几何邻域/切向一致性、最大段长/闭合距离、最小点数/覆盖率 | 只根据 ConeMap 与定位生成中心线；蓝左/黄右配对，红锥（起终区）和橙锥（起终线）不参与；失败时从蓝/黄/未知锥估计局部切向并筛选横跨赛道锥桶对，再以同一质量门槛验收并冻结；不读取 YAML 中心线 |
 | path_generator_node | `trackdrive_explore_*`、`trackdrive_race_lap2/lap3_*`、`trackdrive_launch_*`、全局前视段、重采样、可见距离与置信度参数；其他赛项参数 | `config/path_generator.yaml`；探索圈上限 6.0 m/s，比赛圈第 2 圈 7.0 m/s、第 3 圈 9.0 m/s，曲率限速下限 3.0 m/s；起步前 5 m 限速 3.0 m/s；冻结环线切片后取曲率、可见距离、路径/定位置信度的最低速度上限 |
 | controller_node | 车辆几何、Pure Pursuit lookahead/连续进度窗口、`skidpad.lookahead=2.5 m`、`trackdrive` 动态前视 2.5–6.0 m、曲率预览 12 m、前视变化率 3.0 m/s、目标丢失保持参数、`control_rate_hz`、`max_steering_rate_deg_s`、Skidpad/Acceleration 完成位置与速度阈值 | `config/controller.yaml`；Skidpad 固定前视；Trackdrive 按前方曲率调整前视且不随规划速度变化；转向输出按速率限制抑制抖动 |
 | mission_manager | `trackdrive_finish_laps`（int，默认 3）；传感器自检 `check_lidar`/`check_imu`/`check_camera`、`sensor_timeout_sec`、`selfcheck_*`、各传感器话题 | `config/mission_manager.yaml`；只消费 `ConeMap.quality_ok`、定位就绪/置信度与 `/system/lap_count`，保留完成圈数判定；自检失败切 EMERGENCY |
@@ -353,15 +353,19 @@ FSD 参数不在该合并范围内，直接读取各包 `config/*.yaml`；Trackd
 
 ## 10. 锥桶颜色在各层的约定
 
-模型原始编号与 FSD 一致：RED=0、YELLOW=1、BLUE=2，保留 ORANGE=3、UNKNOWN=4。
-相机发布五项概率，双目适配保持颜色证据，后融合将接受的下标直接写入 `Cone.color`，
-建图累计颜色票后分别发布五个分组。边界检测使用红左/蓝右，黄锥和橙锥独立保存；
-建图按红/蓝数量、平衡与平均置信度判定 `ConeMap.quality_ok`；任务机消费该结论。
-路径生成器和控制器消费中心线/路径，不重新解释模型类别编号。
+模型原始编号与 FSD 一致：RED=0、YELLOW=1、BLUE=2、ORANGE=3、UNKNOWN=4。
+当前默认仿真链路是真值注入：`use_track_truth_map:=true`，赛道 YAML 的
+blue/yellow/red/orange 原样发布为 `/mapping/cone_map`，由
+`track_truth_map_publisher` 在闭环时写 `quality_ok=true`。
+边界检测使用蓝左/黄右，红锥（起终区）和橙锥（起终线）不参与配对；
+任务机消费 `ConeMap.quality_ok`。路径生成器和控制器消费中心线/路径，
+不重新解释模型类别编号。
 
-相机融合模式关闭位置猜色；仅在无颜色检测且开启 `assign_colors` 时，建图可按
-车体对齐的传感器侧向坐标猜红左/蓝右。模拟相机、颜色注入与真值地图也遵循同一枚举，
-保持 YAML 物理颜色。FSAC 2027 颜色方案迁移见
+相机/融合/建图链路仍然保留，但只有在恢复真实感知并完成四类模型后才会启用：
+相机发布五项概率，双目适配保持颜色证据，后融合将接受的下标直接写入 `Cone.color`，
+建图累计颜色票后分别发布五个分组。相机融合模式关闭位置猜色；仅在无颜色检测且开启
+`assign_colors` 时，建图可按车体对齐的传感器侧向坐标猜色（2027 语义应为蓝左/黄右）。
+FSAC 2027 颜色方案迁移见
 [迁移方案](../proposals/FSAC2027_CONE_COLORS_MIGRATION.md)。
 
 ## 11. Hardware / Simulation Architecture

@@ -23,7 +23,7 @@ build:
 launch_arguments:
   # ---------- FSD 与仿真模式 ----------
   launch_fsd: true                  # 是否启动 FSD 感知-规划-控制链路
-  use_track_truth_map: false        # 用赛道 YAML 直接发布 ConeMap
+  use_track_truth_map: true         # 用赛道 YAML 直接发布 ConeMap（FSAC 2027 真值注入）
   use_simulated_cone_colors: false  # 只模拟相机颜色
   use_detection_fusion: false       # 启用检测级后融合
 
