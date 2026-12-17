@@ -339,7 +339,7 @@ WUTA-SIM/simulator_bringup/rviz/wuta_simulator.rviz
 | `MarkerArray` | `/perception/lidar/cones_viz` | 感知检测锥筒 |
 | `MarkerArray` | `/mapping/cone_map_viz` | 建图后的全局锥筒地图 |
 | `MarkerArray` | `/planning/centerline_viz` | 规划中心线 |
-| `MarkerArray` | `/control/target_viz` | 控制目标/预瞄点 |
+| `MarkerArray` | `/control/target_viz` | 最终路径 + MPC 预测/匹配点/状态 |
 
 RViz 的 `Fixed Frame` 已配置为 `map`。`/hesai/pandar` 点云已配置为
 `Best Effort` QoS，以匹配传感器数据发布方式。

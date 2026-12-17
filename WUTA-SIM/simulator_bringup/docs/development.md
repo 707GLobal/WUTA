@@ -20,8 +20,7 @@ install/simulator_bringup/share/simulator_bringup/rviz/wuta_simulator.rviz
 | `Perception Cones` | `/perception/lidar/cones_viz` | `lidar_detection_node` |
 | `Cone Map` | `/mapping/cone_map_viz` | `cone_map_builder` |
 | `Centerline` | `/planning/centerline_viz` | `boundary_detector_node` |
-| `Control Target` | `/control/target_viz` | `controller_node` |
-| `Final Waypoints` | `/planning/final_waypoints_viz` | `path_generator_node` |
+| `MPC Path / Target` | `/control/target_viz` | `controller_node` |
 | `Driven Trajectory (Smoothed Localization)` | `/planning/driven_trajectory_viz` | `path_generator_node` |
 | `System Status (Mission and Ground Truth)` | `/system/status_viz` | `simulation_bridge` |
 
@@ -32,7 +31,7 @@ install/simulator_bringup/share/simulator_bringup/rviz/wuta_simulator.rviz
 它们为空不代表 simulator 真值地图有问题。
 
 `Driven Trajectory` 使用 `/localization/pose`，只在 marker 生成时做平滑/降采样；它反映定位
-估计，不等同于 `/sim/ground_truth`。`Final Waypoints` 显示 path_generator 的当前目标路径。
+估计，不等同于 `/sim/ground_truth`。`MPC Path / Target` 显示最终参考路径、MPC 预测与匹配点。
 状态 marker 显示 mission/state/complete、真值速度和位置、最近单圈用时与 LiDAR→控制命令延迟。
 单圈计时使用 `/sim/ground_truth`，因此只用于赛道仿真真值分析；延迟使用
 `/control/command.header.stamp - /hesai/pandar.header.stamp`，单位为秒，分别发布到

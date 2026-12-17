@@ -210,6 +210,9 @@ INS、KISS-ICP、EKF 和 localization_manager，由 bridge 发布真值 `/locali
 - `show_track_labels: false` 默认关闭完整赛道的 ID/type 文字，仅保留锥桶 marker。
 - RViz 默认关闭 `/hesai/pandar` 原始点云和 `/perception/lidar/cones_viz` 未知色检测层。
   检查颜色时优先看 `/sim/lidar/track_cones` 与 `/mapping/cone_map_viz`。
+- RViz 中中心线为品红细线、实际行驶轨迹为黄色、MPC 路径箭头按速度渐变色；
+  `/control/target_viz` 的路径箭头和预测线可分别由 `visualization.arrow.enabled`、
+  `visualization.prediction.enabled` 关闭。
 - RViz 的 `MarkerArray` 使用真实 `Topic` 字段；看到 `visualization_marker_array`
   表示 RViz 回退到默认占位而非系统发布者。
 
@@ -221,8 +224,8 @@ INS、KISS-ICP、EKF 和 localization_manager，由 bridge 发布真值 `/locali
   内排队重试，默认不使用 latest TF。
 - 闭环冻结前会以现有 `merge_distance` 合并已收敛的重复轨迹；不要为了消除重复堆叠而扩大
   在线半径，以免紧邻赛段的真实锥桶被合并。
-- 路径调试同时观察 `/planning/final_waypoints_viz` 与 `/planning/driven_trajectory_viz`。
-  前者是规划目标；后者来自定位估计且只做显示平滑。判断仿真车辆真实轨迹应对照
+- 路径调试同时观察 `/control/target_viz` 与 `/planning/driven_trajectory_viz`。
+  前者是 MPC 处理的最终参考路径、预测与匹配点；后者来自定位估计且只做显示平滑。判断仿真车辆真实轨迹应对照
   `/sim/ground_truth`。
 
 ### 5.6 定位链

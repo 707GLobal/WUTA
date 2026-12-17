@@ -37,7 +37,7 @@ Visualization Manager:
         Y: 0
         Z: 0
       Plane: XY
-      Plane Cell Count: 300
+      Plane Cell Count: 500
       Reference Frame: map
       Value: true
     - Class: rviz_default_plugins/TF
@@ -205,7 +205,7 @@ Visualization Manager:
           Value: true
         - Class: rviz_default_plugins/MarkerArray
           Enabled: true
-          Name: Control Target
+          Name: MPC Path / Target
           Namespaces:
             {}
           Topic:
@@ -214,18 +214,6 @@ Visualization Manager:
             History Policy: Keep Last
             Reliability Policy: Reliable
             Value: /control/target_viz
-          Value: true
-        - Class: rviz_default_plugins/MarkerArray
-          Enabled: true
-          Name: Final Waypoints
-          Namespaces:
-            {}
-          Topic:
-            Depth: 5
-            Durability Policy: Volatile
-            History Policy: Keep Last
-            Reliability Policy: Reliable
-            Value: /planning/final_waypoints_viz
           Value: true
         - Class: rviz_default_plugins/MarkerArray
           Enabled: true

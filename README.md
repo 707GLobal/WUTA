@@ -190,8 +190,7 @@ ros2 launch simulator_bringup simulator.launch.py launch_rviz:=true
 | Perception Cones | `/perception/lidar/cones_viz` |
 | Cone Map | `/mapping/cone_map_viz` |
 | Centerline | `/planning/centerline_viz` |
-| Control Target | `/control/target_viz` |
-| Final Waypoints | `/planning/final_waypoints_viz` |
+| MPC Path / Target | `/control/target_viz` |
 | Driven Trajectory | `/planning/driven_trajectory_viz` |
 
 点云不显示时检查该 Display 的 Reliability Policy 是否为 `Best Effort`；出现 `No transform from [lidar] to [map]` 时先确认仿真仍在运行并检查 TF 链。
