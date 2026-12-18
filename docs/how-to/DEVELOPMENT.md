@@ -40,6 +40,23 @@ echo "$ROS_DISTRO"      # 应输出 humble
 python3 --version && cmake --version && g++ --version
 ```
 
+### 1.1 虚拟 CAN 接口
+
+`can_simulator` 与 `can_interface` 通过 SocketCAN 虚拟网卡 `vcan0` 收发报文。该接口
+不会随系统自动创建，必须在首次启动前手动建好；否则 `start_simulator.sh` 会在启动前
+直接退出，并提示 `CAN interface vcan0 is missing`：
+
+```bash
+sudo modprobe vcan
+sudo ip link add dev vcan0 type vcan
+sudo ip link set up vcan0
+ip link show vcan0   # 确认接口存在且为 UP 状态
+```
+
+`vcan0` 是纯内存设备，**电脑重启后会消失**，需重新执行以上命令；若想开机自动创建，
+可将这三条命令配置为 systemd oneshot 服务。若自定义了接口名，启动时用 `--can-device N`
+指定；直接 `ros2 launch` 时传 `can_device:=<接口名>`。
+
 ## 2. 构建
 
 ### 2.1 一键脚本

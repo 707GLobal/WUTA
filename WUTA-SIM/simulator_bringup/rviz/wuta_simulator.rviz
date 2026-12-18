@@ -5,8 +5,8 @@ Panels:
     Property Tree Widget:
       Expanded:
         - /Global Options1
-        - /Simulation1
-        - /FSD Pipeline1
+        - /WUTA-SIM1
+        - /WUTA-FSD1
       Splitter Ratio: 0.5
     Tree Height: 609
   - Class: rviz_common/Views
@@ -152,7 +152,7 @@ Visualization Manager:
           Value: true
         - Class: rviz_default_plugins/MarkerArray
           Enabled: true
-          Name: Loaded Track Cones (YAML Ground Truth)
+          Name: Loaded Track Cones (YAML)
           Namespaces:
             track_cones: true
             track_cone_info: false
@@ -164,7 +164,7 @@ Visualization Manager:
             Value: /sim/lidar/track_cones
           Value: true
       Enabled: true
-      Name: Simulation
+      Name: WUTA-SIM
     - Class: rviz_common/Group
       Displays:
         - Class: rviz_default_plugins/MarkerArray
@@ -205,7 +205,7 @@ Visualization Manager:
           Value: true
         - Class: rviz_default_plugins/MarkerArray
           Enabled: true
-          Name: MPC Path / Target
+          Name: MPC Target
           Namespaces:
             {}
           Topic:
@@ -217,7 +217,7 @@ Visualization Manager:
           Value: true
         - Class: rviz_default_plugins/MarkerArray
           Enabled: true
-          Name: Driven Trajectory (Smoothed Localization)
+          Name: Driven Trajectory
           Namespaces:
             {}
           Topic:
@@ -228,7 +228,7 @@ Visualization Manager:
             Value: /planning/driven_trajectory_viz
           Value: true
       Enabled: true
-      Name: FSD Pipeline
+      Name: WUTA-FSD
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48

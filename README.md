@@ -79,6 +79,19 @@ echo "$ROS_DISTRO"      # 应输出 humble
 python3 --version && cmake --version && g++ --version
 ```
 
+### 虚拟 CAN 接口（注意）
+
+`can_simulator` 与 `can_interface` 通过 SocketCAN 虚拟网卡 `vcan0` 收发报文，该接口**不会随系统自动创建**，必须先手动建好再启动仿真，否则 `start_simulator.sh` 会在启动前直接退出并提示 `CAN interface vcan0 is missing`：
+
+```bash
+sudo modprobe vcan
+sudo ip link add dev vcan0 type vcan
+sudo ip link set up vcan0
+ip link show vcan0   # 确认接口存在且为 UP 状态
+```
+
+`vcan0` 是纯内存设备，**电脑重启后会消失**，需重新执行以上命令。
+
 ### Conda 环境（可选）
 
 根目录的 [environment.yml](environment.yml) 锁定了轨迹/赛道分析与 `pytest` 所需的数值依赖（numpy、scipy、matplotlib 等），不影响 ROS 构建：
@@ -174,23 +187,23 @@ ros2 launch simulator_bringup simulator.launch.py launch_rviz:=true
 
 `--rviz` 等价于 `launch_rviz:=true`，加载 `WUTA-SIM/simulator_bringup/rviz/wuta_simulator.rviz`，Fixed Frame 为 `map`。配置分两组：
 
-**Simulation（仿真真值）**
+**WUTA-SIM（仿真真值）**
 
 | Display | Topic |
 | --- | --- |
 | Simulated LiDAR | `/hesai/pandar`（Best Effort QoS） |
 | Ground Truth | `/sim/ground_truth` |
 | Visible Cones | `/sim/lidar/visible_cones` |
-| Loaded Track Cones | `/sim/lidar/track_cones` |
+| Loaded Track Cones (YAML) | `/sim/lidar/track_cones` |
 
-**FSD Pipeline（算法输出，须启用 `launch_fsd`）**
+**WUTA-FSD（算法输出，须启用 `launch_fsd`）**
 
 | Display | Topic |
 | --- | --- |
 | Perception Cones | `/perception/lidar/cones_viz` |
 | Cone Map | `/mapping/cone_map_viz` |
 | Centerline | `/planning/centerline_viz` |
-| MPC Path / Target | `/control/target_viz` |
+| MPC Target | `/control/target_viz` |
 | Driven Trajectory | `/planning/driven_trajectory_viz` |
 
 点云不显示时检查该 Display 的 Reliability Policy 是否为 `Best Effort`；出现 `No transform from [lidar] to [map]` 时先确认仿真仍在运行并检查 TF 链。

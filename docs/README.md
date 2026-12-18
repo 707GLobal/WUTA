@@ -17,6 +17,7 @@
 | 文档 | 内容 | 何时更新 |
 | --- | --- | --- |
 | [ARCHITECTURE.md](explanation/ARCHITECTURE.md) | 系统架构、数据流、节点职责、话题/服务/TF/参数 | 新增节点或包、数据流变化、任何 ROS 接口变化 |
+| [WUTA_LOGS_ANALYSIS.md](explanation/WUTA_LOGS_ANALYSIS.md) | 各赛项跑动日志目录、首轮判读、状态机时间轴、日志语义与故障速查 | 运行目录结构、节点关键日志、状态机枚举、赛项完成条件或 CSV 口径变化 |
 
 ## 参考（Reference）
 
