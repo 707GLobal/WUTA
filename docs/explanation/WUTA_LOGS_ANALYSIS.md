@@ -33,7 +33,7 @@ cat "$RUN/run.json"
 `status=failed` 最常见的原因是"没到 FINISH 就被手动停止"，不等于崩溃。**任务成绩看状态机是否到 FINISH**，一条命令拉出全赛项通用的跨节点时间轴：
 
 ```bash
-grep -nE "Mission mode set to|RES start command accepted|State: |Fixed [a-z_]+ path|Lap timer|Lap complete|Cone map closed|Race gates|Trackdrive finish|Mission complete|Inspection|EMERGENCY|MPC stopped" \
+grep -nE "Mission mode set to|RES start command accepted|State: |Fixed [a-z_]+ path|Lap timer|Lap complete|Cone map closed|Race gates|Trackdrive|Mission complete|Inspection|EMERGENCY|MPC stopped" \
   "$RUN/log/launch.log"
 ```
 
@@ -93,7 +93,7 @@ wuta_logs/
 
 | 赛项 | `mission_mode` | FINISH 由谁触发 | 预期状态序列 | 地图与规划 |
 | --- | --- | --- | --- | --- |
-| trackdrive | 0 | `mission_manager` 收到 `/system/lap_count` 达到 `trackdrive_finish_laps`（默认 3） | `IDLE → READY → EXPLORE → MAPPING_DONE → RACE → FINISH` | track_truth_map_publisher、boundary_detector、path_generator |
+| trackdrive | 0 | 正式圈数达标后停车，`controller` 上报 `/system/mission_complete`，`mission_manager` 复核圈数 | `IDLE → READY → EXPLORE → MAPPING_DONE → RACE → FINISH` | track_truth_map_publisher、boundary_detector、path_generator |
 | skidpad | 1 | `controller` 到达固定路径终点并停稳 → `/system/mission_complete` | `IDLE → READY → EXPLORE → FINISH` | 仅 path_generator 生成固定八字路径 |
 | acceleration | 2 | 同上 | `IDLE → READY → EXPLORE → FINISH` | path_generator 固定直线；boundary_detector 提供锥桶方向 |
 | ebs_test | 4 | 同上 | `IDLE → READY → EXPLORE → FINISH` | path_generator 固定直线（0.3 → 25 → 35 m） |
@@ -107,7 +107,7 @@ wuta_logs/
 
 - **skidpad / acceleration / ebs 没有 MAPPING_DONE 和 RACE**，日志里看不到 `Cone map closed`、`Race gates` 是正常的。它们在 EXPLORE 里跑完全程。
 - 这三个赛项的 FINISH 条件在 `controller`：参考到达路径末端、车辆距路径末点 ≤ `finish.position_tolerance`、车速 ≤ `finish.speed_threshold`（参数在各赛项 yaml 的 `finish` 下：acceleration 0.5 m / 0.2 m/s，skidpad 1.0 m / 0.1 m/s，ebs 0.75 m / 0.2 m/s）。**车停了但没停进容差，就不会 FINISH**，见 6.2。
-- trackdrive 会忽略外部完成信号：`Ignoring external Trackdrive completion; /system/lap_count owns the finish.`
+- trackdrive 正式圈数达到 `MissionState.trackdrive_finish_laps`（默认 3）只触发停车规划，减速和停稳确认期间仍为 `RACE`。看 `RACE → FINISH` 确认任务机已收到完成信号并复核圈数，不要把最后一次过线当作完赛。
 - 仿真侧的 `simulation_bridge` 自己有一套计时线，与 FSD 的 FINISH 判定无关，但它给出了 skidpad / acceleration 唯一的"成绩"：
   - acceleration：`Lap timer started at x=0.000 m` → `Lap complete: 4.780 s (start x=0.000 m, finish x=75.000 m)`，只触发一次。
   - skidpad：`Lap timer armed at shared x=0.000 m line`，之后每绕过一圈打一条 `Lap complete: 7.540 s (start x=0.000 m, finish x=0.000 m)`，**4 条 = 4 圈绕环完成**。
@@ -201,7 +201,7 @@ awk -F, 'NR>1{f[$8]=1} END{print "planned frames=" length(f)}' "$RUN/trajectory/
 | 2 | INSPECTION | 车检测试 |
 | 3 | EXPLORE | trackdrive 首圈局部规划；其他赛项的整个行驶阶段 |
 | 4 | MAPPING_DONE | 锥桶地图闭环且质量通过（仅 trackdrive） |
-| 5 | RACE | 正式竞速（仅 trackdrive） |
+| 5 | RACE | 正式竞速及圈数达标后的停车段（仅 trackdrive） |
 | 6 | FINISH | 任务完成 |
 | 7 | EMERGENCY | 急停或设备故障 |
 
@@ -213,7 +213,7 @@ awk -F, 'NR>1{f[$8]=1} END{print "planned frames=" length(f)}' "$RUN/trajectory/
 - `Mission mode set to: skidpad`（仅非 trackdrive，模式未变时不打印）/ `RES start command accepted (mission_mode=1).`
 - `Cone map closed. blue=75 yellow=71 quality=PASS`（仅 trackdrive）
 - `Race gates passed: map_closed=true map_quality=true localization=true global_centerline=true first_lap=true.`（仅 trackdrive）
-- `Trackdrive finish: 3 laps reached.`（仅 trackdrive）
+- trackdrive：按正式圈数达标、零速末端路径、停稳上报、`RACE → FINISH` 核对时间顺序（见 6.2）。旧日志的 `Trackdrive finish: 3 laps reached.` 不能证明车辆已停稳。
 - `Mission complete: mode=1 progress=269.26/328 pose=(25.609, 0.131) speed=0.064 m/s`（controller，skidpad / acceleration / ebs 的完赛标志）
 - `Sensor self-check FAILED. EMERGENCY.`：检查启用的传感器。任务机锁存 EMERGENCY、撤销 GO，只发一次自检失败，之后不应再发成功结论。
 - `Cannot change mission mode in state 3` / `in state 6`：上层每 5 s 重发一次模式，在 IDLE/READY 之外的任何状态都会打这条，属于正常噪声。
@@ -323,7 +323,14 @@ RES start button pressed -> start command.
 
 ### 6.2 车停了但没 FINISH
 
-先按 5.3 排除禁驱、急停和执行器失联。若 skidpad / acceleration 正常减速但未完赛，再比较路径末点与车辆最后记录位置，检查 `finish.position_tolerance`：
+先按 5.3 排除禁驱、急停和执行器失联。Trackdrive 按时间顺序核对：
+
+1. 用正式 `/system/lap_count` 或 `driven.csv` 的 `lap` 对照任务机下发的 `trackdrive_finish_laps`。真值 `Lap complete` 不能代替正式圈数，圈数不足见 6.3。
+2. 达标后检查 `planned.csv`：以固定过线投影为起点，沿中心线累计弧长，默认从 0.0 m 开始减速，25.0 m 处末点 `target_speed_mps=0`，末点不随车前移。速度平方按弧长线性插值，弯道还受曲率限速。普通滚动路径不算停车路径。
+3. 对齐 `driven.csv` 的位置、`speed_mps` 和指令时间戳。行驶中可补油；正常末点位置容差 1.0 m，停稳阈值 0.1 m/s。在有效停车段内提前停稳不再起步，连续停稳 0.5 s 也可完成，不能只按末点距离判失败。
+4. 核对控制器完成记录或已采集的 `/system/mission_complete=true`，再看任务机是否复核圈数并从 `RACE` 进入 `FINISH`。此后 `0x210` Byte6 置 1，轨迹记录关闭。单凭 CSV 截止或圈数达标不能证明完成。
+
+若 skidpad / acceleration 正常减速但未完赛，再比较路径末点与车辆最后记录位置，检查 `finish.position_tolerance`：
 
 ```bash
 paste -d' ' <(tail -1 "$RUN/trajectory/planned.csv") <(tail -1 "$RUN/trajectory/driven.csv") \

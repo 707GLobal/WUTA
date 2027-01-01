@@ -54,6 +54,7 @@ graph TD
   LM -->|/system/lap_count| MM
   LM -->|/system/lap_count| SB
   LM -->|/system/lap_count| PG
+  LM -->|/system/lap_count| CTRL
   LM -->|/system/lap_count| TTM
   MM -->|/system/mission_state| BD
   BD -->|/planning/centerline| PG[path_generator_node]
@@ -92,8 +93,8 @@ graph TD
 | `simulation_bridge` | `simulator_bringup` | 是 | 仅真值计时、圈次对照与 LiDAR→命令延迟观测；不发布定位、TF、就绪、模式、启动或急停，不参与驾驶门控 |
 | `boundary_detector_node` | `boundary_detector` | 是（`launch_fsd`） | EXPLORE 局部中心线；闭环后优先按蓝左黄右配对，少量侧别错误时以局部边界切向筛选横跨赛道锥桶对，排序验收并冻结全局中心线 |
 | `path_generator_node` | `path_generator` | 是（`launch_fsd`） | Trackdrive 从冻结环线切取 120 m 局部地平线（剩余不足 15 m 迟滞重切），重采样 0.5 m 后平滑，按圈次、曲率、可见距离和置信度限速并透传曲率；Skidpad 固定四圈 + 出口停车路径 |
-| `controller_node` | `controller` | 是（`launch_fsd`） | 五维 LTV-MPC 输出转角与纵向加速度请求，再经速度 PID 转为开度；Skidpad/Acceleration 停车后发布 `/system/mission_complete` |
-| `mission_manager_node` | `mission_manager` | 是（`launch_fsd`） | 唯一 MissionState 发布者；消费 `ConeMap.quality_ok`、定位就绪与 `/system/lap_count`，保留 `trackdrive_finish_laps` 完成判定；传感器自检故障切 EMERGENCY |
+| `controller_node` | `controller` | 是（`launch_fsd`） | 五维 LTV-MPC 输出转角与纵向加速度请求，再经速度 PID 转为开度；Trackdrive/Skidpad/Acceleration 停车后发布 `/system/mission_complete` |
+| `mission_manager_node` | `mission_manager` | 是（`launch_fsd`） | 唯一 MissionState 发布者；消费 `ConeMap.quality_ok`、定位就绪与 `/system/lap_count`，下发 `trackdrive_finish_laps`，收到停车完成信号后复核正式圈数；传感器自检故障切 EMERGENCY |
 | `localization_manager_node` | `localization_manager` | 是 | EKF/NDT 位姿源切换；发布 `/localization/pose`、ready 与置信度；用定位穿越正式起终线统计并发布 `/system/lap_count` |
 | `kiss_icp_node` | KISS-ICP ROS package | 是 | 点云 → `/kiss/odometry`；TF 由 EKF 单独发布 |
 | `kiss_odom_sanitizer_node` | `kiss_icp_wrapper` | 仅 `fuse_kiss_odometry=true` | 将 KISS 相邻位姿增量换算为车体系速度/yaw rate，并用有限值、硬速度上限及 INS 一致性检查过滤；不输出 KISS 全局位姿 |
@@ -139,11 +140,11 @@ graph TD
 | `/control/command` | `autoware_msgs/msg/Command` | controller | can_interface、simulation_bridge | 控制定时器，默认 50 Hz；depth 10；`header.stamp` 在控制器发布前写入，是仿真端到端延迟的终点 |
 | `/sim/can_control_command` | `autoware_msgs/msg/Command` | can_simulator（解码 `0x210`） | vehicle_model | 带 ROS 戳，车辆取最新值；`throttle_brake` 为 [-1,1] 开度，`angle` 单位度，`speed=0`；VCU 急停立即制动，之后 10 Hz 维持 |
 | `/sim/can_res_command` | `std_msgs/msg/UInt8` | GUI/外部 | can_simulator | 16 急停、17 遥控上线、18 传感器失效（模拟 `0x301` 丢失）、19 GO；事件式；depth 10 |
-| `/system/mission_complete` | `std_msgs/msg/Bool` | controller | mission_manager | Skidpad 在计时线后 25 m 停车点（x=40 m）或 Acceleration 在终点线后 85 m 停止区末端（x=160 m）停车后一次发布 `true`；mission_manager 据此进入 FINISH；depth 10 |
+| `/system/mission_complete` | `std_msgs/msg/Bool` | controller | mission_manager | Trackdrive 停稳后发布 `true`，任务机复核正式圈数；Skidpad 在计时线后 25 m 停车点（x=40 m）或 Acceleration 在终点线后 85 m 停止区末端（x=160 m）停车后一次发布 `true`；mission_manager 据此进入 FINISH；depth 10 |
 | `/control/target_viz` | `visualization_msgs/msg/MarkerArray` | controller | RViz | 有订阅者时按 `visualization.publish_rate_hz` 节流；`path` 箭头（按 MPC 处理后速度着色）+ `prediction` 预测 + `matched` 匹配点；`visualization.arrow.enabled`、`visualization.prediction.enabled` 可分别关闭前两组；depth 10 |
 | `/system/mission_state` | `wuta_msgs/msg/MissionState` | mission_manager | 规划、控制、定位、can_interface、simulation_bridge | **唯一发布者**；10 Hz；depth 10 |
 | `/system/devices_inspection` | `wuta_msgs/msg/DevicesInspection` | mission_manager | can_interface | 正常 1 Hz，急停时一次失败；depth 10 |
-| `/system/lap_count` | `std_msgs/msg/UInt32` | localization_manager | mission_manager、path_generator、track_truth_map_publisher、simulation_bridge | 有效定位穿越正式起终线；Reliable + Transient Local |
+| `/system/lap_count` | `std_msgs/msg/UInt32` | localization_manager | mission_manager、path_generator、controller、track_truth_map_publisher、simulation_bridge | 有效定位穿越正式起终线；Reliable + Transient Local |
 | `/system/start_command` | `std_msgs/msg/Bool` | can_interface（`0x1E4` GO） | mission_manager | 仍须满足赛项门控；depth 10 |
 | `/system/lap_time` | `std_msgs/msg/Float64` | simulation_bridge | RViz/记录工具 | 仿真真值跨线用时；仅用于成绩和正式圈次对照，不控制 Trackdrive 状态机 |
 | `/system/simulator_latency` | `std_msgs/msg/Float64` | simulation_bridge | 记录工具 | 仅有效样本；单位 s；`/control/command.header.stamp - 最新 /hesai/pandar.header.stamp` |
@@ -187,6 +188,8 @@ KISS-ICP 在 `publish_debug_clouds=true` 时还会发布相对名称 `kiss/frame
 - CAN 接口对 RES `0x1E4=0x10`、自检失败、急停、EMERGENCY 或本地确认故障独立锁存，禁普通发送、清缓存、立即发 `0x301=0`。仅在自检已通过且发送门已开时发一次中位离线 `0x210`（`7F FF 7F FF 00 00 00 00`），无论成功与否随后停发 `0x210`，每 50 ms 保持 `0x301=0`。两端按各自首次获知故障计一次，不假定 DDS 跨话题有序。
 - **模拟 VCU 执行急停。** 心跳或控制故障、始终有效的 RES 16 或 GUI 断流注入 18（不是新 CAN 码）触发后，立即发 `throttle_brake=-1.0`、`angle=0`，再单次回送 `0x1E4=0x10`；每 0.1 s 持续制动，不依赖控制帧。中位、恢复心跳、自检、GO 或重复事件均不解除锁存。
 - 车辆只检查执行器消息的有限性、顺序和新鲜度，首条有效指令前静止，此后断流 `actuation_timeout_sec=0.5` 秒独立锁存满制动直到重启。单帧正常制动 -1 不触发锁存。
+- Trackdrive 停车仍属 `RACE`，不新增状态或话题。正式圈数达到 `MissionState.trackdrive_finish_laps` 后，`path_generator` 固定过线位置在冻结中心线上的投影，沿弧长从 `trackdrive.anchor.brake=0.0 m` 到 `trackdrive.anchor.stop=25.0 m` 线性插值速度平方，保留曲率限速，末点为零速。
+- Controller 仅在圈数达标且收到有效终端停车路径后按停车目标跟踪。行驶中沿用原 PID，可按需补油；末点位置容差 1.0 m，停稳速度阈值 0.1 m/s。有效停车段内提前停稳不再起步，连续停稳 0.5 s 也可上报 `/system/mission_complete`。任务机收到完成信号并复核圈数后才进入 `FINISH`，CAN 置完成位，记录器关闭轨迹文件。
 - FINISH 保留普通 PID 制动和完成信号，不因定位停发升级急停。车检不强加路径/定位门槛；台架保留专用联锁及中位保护，`receive_only` 零发送，手动记录不发车。以上仅描述仿真协作，不代表实车 VCU 制动已验证。
 
 ## 5. Message Structure
@@ -227,6 +230,8 @@ wuta_msgs/msg/CameraConeDetectionArray
 wuta_msgs/msg/MissionState
   Header header; uint8 state; uint8 mission_mode; uint8 localization_mode
   string description
+  bool brake_bench_mode
+  uint32 trackdrive_finish_laps
 
 autoware_msgs/msg/Lane
   Header header
@@ -305,8 +310,8 @@ FSD 参数不在该合并范围内，直接读取各包 `config/*.yaml`；任务
 | boundary_detector_node | 局部 `pairing_distance`/配对/Delaunay 参数；全局宽度、去重、几何邻域/切向一致性、最大段长/闭合距离、最小点数/覆盖率 | 只根据 ConeMap 与定位生成中心线；蓝左/黄右配对，红锥（起终区）和橙锥（起终线）不参与；失败时从蓝/黄/未知锥估计局部切向并筛选横跨赛道锥桶对，再以同一质量门槛验收并冻结；不读取 YAML 中心线 |
 | path_generator_node | `trackdrive_explore_*`、`trackdrive_race_lap2/lap3_*`、`trackdrive_launch_*`、局部地平线（120 m / 迟滞重切 15 m）、重采样 0.5 m、平滑、可见距离与置信度参数；其他赛项参数 | `config/path_generator.yaml`；探索圈上限 6.0 m/s，比赛圈第 2/3 圈上限均为 13.0 m/s，曲率限速下限 3.0 m/s；起步前 5 m 限速 3.0 m/s；冻结环线切片后取曲率、可见距离、路径/定位置信度的最低速度上限；`angular.z` 透传有符号曲率 κ |
 | wuta_logger | `record.*`、`topics.*` | `config/wuta_logger.yaml`；`planned.csv` 只记录 `/planning/final_waypoints` 的目标路径与目标速度（`index,lap,x_m,y_m,yaw_rad,target_speed_mps,t_sec,frame_id`）；`driven.csv` 记录位姿、`vx/vy/yaw_rate`、指令、`lap`、源时间戳；`centerline.csv` 独立记录 `/planning/centerline` 的原始中心线（`msg_stamp_sec,t_sec,frame_id,index,lap,closed,x_m,y_m,yaw_rad,ds_m,s_m,kappa_1pm`），`closed` 由 `/planning/global_centerline_ready` 标记冻结全局线（1）与 EXPLORE 局部线（0），`kappa_1pm` 为位置三点差分曲率，几何未变化的帧去重；当前闭环不落盘建图结果 |
-| controller_node | 车辆几何、顶层 `mpc.*` 基线及各赛项 `mpc.*` 差异覆盖、`visualization.*`（含 `arrow.enabled`、`prediction.enabled`）、`control.rate_hz`、`max_steering_rate_deg_s`、Skidpad/Acceleration 完成位置与速度阈值 | `config/controller.yaml`；五维 LTV-MPC 单一控制器；`visualization.enabled=false` 时关闭 `/control/target_viz`；未知 MPC 键或残留 `pure_pursuit` 键启动即抛异常 |
-| mission_manager | `trackdrive_finish_laps`（int，默认 3）；传感器自检 `check_lidar`/`check_imu`/`check_camera`、`sensor_timeout_sec`、`selfcheck_*`、各传感器话题 | `config/mission_manager.yaml`；检查传感器、发布急停通知，消费 `ConeMap.quality_ok`、定位就绪/置信度与 `/system/lap_count`，保留完成圈数判定；自检失败切 EMERGENCY |
+| controller_node | 车辆几何、顶层 `mpc.*` 基线及各赛项 `mpc.*` 差异覆盖、`visualization.*`（含 `arrow.enabled`、`prediction.enabled`）、`control.rate_hz`、`max_steering_rate_deg_s`、Trackdrive/Skidpad/Acceleration 完成位置与速度阈值 | `config/controller.yaml`；五维 LTV-MPC 单一控制器；`visualization.enabled=false` 时关闭 `/control/target_viz`；未知 MPC 键或残留 `pure_pursuit` 键启动即抛异常 |
+| mission_manager | `trackdrive_finish_laps`（int，默认 3）；传感器自检 `check_lidar`/`check_imu`/`check_camera`、`sensor_timeout_sec`、`selfcheck_*`、各传感器话题 | `config/mission_manager.yaml`；检查传感器、发布急停通知，消费 `ConeMap.quality_ok`、定位就绪/置信度与 `/system/lap_count`，校验完成信号与正式圈数；自检失败切 EMERGENCY |
 | localization_manager | `min_localization_confidence`、`localization_timeout_sec`、`prefer_ndt_in_race`、`lap_min_duration_sec`、`lap_min_distance`、`lap_arm_distance`、`lap_line_half_width`、`lap_heading_tolerance_deg` | `config/localization_manager.yaml`；EKF/NDT 选源、发布 ready/置信度，并统计正式圈次发布 `/system/lap_count`；FINISH/EMERGENCY 时停止转发 |
 | ekf_node | `odom0/odom1` 配置、INS pose 门限、过程噪声 | `localization_manager/config/ekf.yaml`；INS 提供绝对 pose、纵向速度和 yaw rate；可选 KISS sanitizer 只提供速度约束，KISS pose 永不融合 |
 | kiss_odom_sanitizer_node | 输入/输出/INS topic、INS 超时、硬速度/yaw rate 上限、INS 速度/yaw rate 差值门限 | 仅 `fuse_kiss_odometry=true`；从 KISS 增量推导 twist，拒绝非有限、异常时间间隔、过大增量及与 INS 不一致的样本 |

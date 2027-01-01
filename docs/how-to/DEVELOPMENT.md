@@ -245,6 +245,7 @@ KISS 的 `/kiss/odometry` 保留用于诊断和 map_saver，不直接把全局 p
 
 ### 5.7 赛项规则约束
 
+- Trackdrive 只在正式 `/system/lap_count` 达到 `MissionState.trackdrive_finish_laps` 后切换停车路径。`path_generator` 固定过线投影，沿中心线弧长从 `anchor.brake=0.0 m` 到 `anchor.stop=25.0 m` 对速度平方做线性插值，保留曲率限速，末点速度为零。不要把滚动路径末点当作停车点，也不要通过修改 PID 强制全段禁油。停稳后由控制器上报 `/system/mission_complete`，任务机复核圈数才进入 `FINISH`。
 - Acceleration 的规则源为 [FSAC 2026 赛规](../reference/FSAC2026_RULES.md) 与
   `acceleration.yaml`：起步 `x=-0.30 m`，计时区 `x=0..75 m`，停止点为 `x=160 m`
   （终点线后 85 m）。修改路径速度剖面时必须保持终点线前不制动、停止区内停车。

@@ -48,6 +48,8 @@ WUTA/
 4. 定位始终走 INS → EKF → `localization_manager`。KISS-ICP 增量速度融合可选。EKF 发布动态 `odom -> base_link`，定位管理器发布 `/localization/pose` 和正式圈次。
 5. `launch_fsd=true` 时，`track_truth_map_publisher` 从赛道生成唯一的蓝左黄右锥桶地图，供边界检测和规划使用，任务机、控制器与记录节点同步参与闭环。顶层只接受 `use_track_truth_map=true`。
 
+Trackdrive 正式圈数达到 `MissionState.trackdrive_finish_laps`（默认 3）后仍在 `RACE`，沿固定停车路径减速，目标停在过线后弧长 25 m 处。控制器停稳上报 `/system/mission_complete`，任务机复核圈数后才进入 `FINISH`、置完成位并结束轨迹记录。
+
 `simulation_bridge` 负责真值计时、圈次对照与延迟观测；出发/模式/急停由 `can_interface` 从 `0x1E4`/`0x501` 报文解析。`mission_manager` 发布任务状态与急停通知。普通驾驶急停时 FSD 一次清零、停发控制并持续发 `0x301=0`，由模拟 VCU 请求车辆满制动。完整话题、消息与 QoS 定义见 [docs/explanation/ARCHITECTURE.md](docs/explanation/ARCHITECTURE.md)。
 
 ## 依赖与环境

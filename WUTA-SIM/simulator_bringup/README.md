@@ -79,7 +79,7 @@ ros2 launch simulator_bringup simulator.launch.py track_file:=skidpad mission_mo
 2. INS 仅对新的有效真值加噪，`/chcnav/odometry` 和 `/chcnav/velocity` 共用采样戳；真值缺失或过期不再宣告 `/chcnav/gnss_status=4`。独立模式选发布时间也不得重用旧样本。LiDAR 等待首帧真值，断流不复发旧扫描。`/hesai/pandar` 用于雷达自检、KISS 和显示，扫描参数仍由 LiDAR YAML 配置。
 3. KISS 从点云生成 `/kiss/odometry`。默认 EKF 用 INS 位姿、纵向速度和 yaw rate，独占动态 `odom -> base_link`；`map -> odom` 与 `base_link -> lidar` 为静态 TF。`localization_manager` 同时检查实际 INS 输入和滤波输出，不能只靠预测维持就绪。它独占 `/localization/pose`、`/system/localization_ready`、`/system/localization_confidence` 和正式 `/system/lap_count`，只用合格位姿按采样时间计圈，失效期间不补算过线。
 4. 完整闭环仅由 `track_truth_map_publisher` 发布 `/mapping/cone_map`，不启动检测、模拟相机或外参、锥桶上色、融合、`cone_map_builder`。YAML 只供锥桶位置和颜色（蓝左黄右、红起终区、橙起终线），不提供参考轨迹。首圈 `is_closed=false`，收到正式圈数 1 后置 true。`boundary_detector` 生成并验收、冻结中心线，`path_generator` 生成 `/planning/final_waypoints`，Controller 生成 `/control/command`，经 CAN 接口和模拟 VCU 回到车辆。
-5. `mission_manager` 唯一发布 `/system/mission_state`。普通驾驶从 `READY` 收到有效 GO 进入 `EXPLORE`，发车及转 `RACE` 都要求新鲜定位 ready 和 GNSS=4。Trackdrive 首圈后通过地图闭环、质量及冻结中心线门槛，经 `MAPPING_DONE` 进入 `RACE`，默认 3 圈后 `FINISH`。Skidpad 和 Acceleration 由控制器上报 `/system/mission_complete`。正常完赛保留普通制动和完成信号，不因完赛后定位停发升级为急停。
+5. `mission_manager` 唯一发布 `/system/mission_state`。普通驾驶从 `READY` 收到有效 GO 进入 `EXPLORE`，发车及转 `RACE` 都要求新鲜定位 ready 和 GNSS=4。Trackdrive 首圈后通过地图闭环、质量及冻结中心线门槛，经 `MAPPING_DONE` 进入 `RACE`。正式圈数达到任务机下发的 `MissionState.trackdrive_finish_laps`（默认 3）后仍在 `RACE`，规划固定过线投影并沿中心线弧长 25 m 减速至零。到达末点停稳或在有效停车段内提前连续停稳 0.5 s 后，控制器与 Skidpad、Acceleration 共用 `/system/mission_complete` 上报。任务机复核 Trackdrive 圈数后才进入 `FINISH`，此时 CAN 置完成位、轨迹记录结束。正常完赛保留普通制动和完成信号，不因完赛后定位停发升级为急停。
 
 ## 时效与普通驾驶保护
 
