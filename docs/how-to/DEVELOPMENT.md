@@ -1,8 +1,10 @@
 # WUTA 开发与运行指南
 
 当前颜色接口为 RED=0、YELLOW=1、BLUE=2、ORANGE=3、UNKNOWN=4，FSAC 2027 语义为
-蓝左、黄右、红起终区、橙起终线。默认仿真走真值注入（`use_track_truth_map:=true`），
-感知链路暂不启用。颜色语义见 [系统架构](../explanation/ARCHITECTURE.md#10-锥桶颜色在各层的约定)；
+蓝左、黄右、红起终区、橙起终线。**当前 SIM 不做锥桶感知测试。** 顶层只允许
+`use_track_truth_map: true`，从赛道 YAML 注入锥桶地图，绕过检测、上色、融合与在线建图。
+未启用的旧感知实现只要不影响当前蓝黄规则就保持不变；闭环成绩不能用作感知或建图验证。
+点云仍供雷达自检、KISS-ICP 和可视化使用。颜色语义见 [系统架构](../explanation/ARCHITECTURE.md#10-锥桶颜色在各层的约定)；
 修改颜色接口后必须重新构建消息消费者。
 
 本文覆盖环境、构建、启动、参数、调试与开发规范。当前仓库为软件仿真闭环，
@@ -114,11 +116,8 @@ cd /path/to/WUTA
 # 只启动模拟器，不启动 FSD 算法链
 ./start_simulator.sh --skip-build launch_fsd:=false
 
-# 真值定位调试：自动关闭 INS/KISS-ICP/EKF，由 bridge 发布真值定位
-./start_simulator.sh --skip-build use_ground_truth_localization:=true
-
-# 双目模拟 / LiDAR 后融合
-./start_simulator.sh --rviz use_detection_fusion:=true
+# 可选：将经过净化的 KISS 增量速度送入 EKF
+./start_simulator.sh --skip-build fuse_kiss_odometry:=true
 ```
 
 也可以直接用 `ros2 launch`（模块参数取各包 YAML 默认值）：
@@ -141,8 +140,8 @@ FSD 与 SIM 的参数来源相互独立。
   `control/controller/config/controller.yaml`。
 - `simulator_bringup` 启动 FSD 节点时直接加载各包 share 下的 YAML；根目录
   `config/simulator_defaults.yaml` **不会覆盖 FSD 参数**。
-- 仅少量运行时参数由 launch 注入，如 `mission_manager` 的 `mission_mode`、
-  `wuta_logger` 的 `record.run_dir`。
+- 任务机运行名为 `/mission_manager`，与 YAML 根键一致。仿真覆盖 `lidar_topic=/hesai/pandar`
+  与 `check_camera=false`；赛项由模拟 VCU 的 `0x501` 提供。完成圈数只改 `mission_manager.yaml`。
 - `--symlink-install` 下修改 YAML 后重启节点或整套仿真即可生效，无需重新编译。
 
 ### 4.2 SIM 参数
@@ -152,7 +151,7 @@ FSD 与 SIM 的参数来源相互独立。
   启动时按模块合并覆盖；`launch_arguments` 只保留启动编排项（启动哪些链路、RViz、启动间隔）。
 - 合并结果写入 `<运行目录>/configs/sim/params_*.yaml`，通过 `vehicle_config`、`can_config`、
   `ins_config`、`lidar_config`、`bringup_config` 传给 `simulator.launch.py`。
-- `channel`、`mission_mode`、`auto_start`、`track_file`、`manual_ready` 也在对应模块段维护；
+- `channel`、`mission_mode`、`auto_start`、`track_file` 也在对应模块段维护；
   `modules` 中出现模块 YAML 不存在的键会直接报错。
 
 命令行 `name:=value` 优先，且会合并回 `modules`：
@@ -186,37 +185,32 @@ FSD 与 SIM 的参数来源相互独立。
 
 赛道名优先命中已安装的 `lidar_sim/tracks/`（构建时由 `perception_simulation/tracks/` 复制），
 未安装时回退到源码目录。调试源码或新版本 YAML 时请传绝对 `track_file:=...`，确保 LiDAR、
-真值地图和颜色节点加载同一文件。车辆起点由所选赛道 YAML 的 `track.start_pose` 决定，
+真值地图和车辆模型加载同一文件。车辆起点由所选赛道 YAML 的 `track.start_pose` 决定，
 不通过启动参数传入。
 
 ## 5. 调试模式
 
 ### 5.1 规划/控制隔离（真值地图）
 
-`./start_simulator.sh use_track_truth_map:=true --rviz` 从同一赛道 YAML 发布
-`/mapping/cone_map`，并自动停用 LiDAR 检测与 cone_map_builder。该模式只把锥桶坐标和正确颜色
-作为模拟相机结果，首个正式圈后才闭环；规划仍必须从 ConeMap 生成中心线，不得读取 YAML
-reference centerline，也不得用该模式评价感知、定位或建图。
+`track_truth_map_publisher` 是 `/mapping/cone_map` 的唯一来源。默认首个正式圈后才闭环。
+规划必须从锥桶位置和颜色生成中心线，不能直接读取赛道参考轨迹。真值地图不替代定位：
+车辆真值用于传感器模拟与结果对照，位姿始终经 INS、EKF 和定位管理器输出。
 
-### 5.2 仅模拟相机颜色
+### 5.2 手动发车
 
-`./start_simulator.sh use_track_truth_map:=false use_simulated_cone_colors:=true --rviz`：
-检测器改发 `/perception/lidar/cones_raw`，颜色节点按采样时刻真值位姿匹配 YAML 后改发
-`/perception/lidar/cones`。它只修改 `color`；坐标、去重、命中次数、闭环和 ConeMap
-均来自在线链路。未匹配锥桶保持未知色，builder 的位置颜色启发式在此模式下关闭。
-
-### 5.3 手动状态机与真值定位
+用 `./start_simulator.sh auto_start:=false --rviz` 启动。待自检通过、心跳上线、模拟 VCU
+状态 8 满 5 s 且任务机 READY 后，在同一 ROS 环境发一次 RES GO：
 
 ```bash
-./start_simulator.sh manual_ready:=true auto_start:=false --rviz
+ros2 topic pub --once /sim/can_res_command std_msgs/msg/UInt8 '{data: 19}'
 ```
 
-在 RViz 选择 **Publish Point** 并点击地图后，bridge 才发布 ready，状态机进入 `READY`；
-随后可发布 `/system/start_command=true` 进入 `EXPLORE`。不要另启 MissionState 发布者。
+不要人为发布定位就绪或任务状态。`launch_fsd:=false` 只运行基础仿真、CAN 和定位，不自动驾驶。
 
-需要跳过 INS/KISS/EKF 时使用 `use_ground_truth_localization:=true`；启动文件会自动关闭
-INS、KISS-ICP、EKF 和 localization_manager，由 bridge 发布真值 `/localization/pose` 与 TF。
-不要与默认 EKF TF 同时开启。
+### 5.3 急停和控制权限
+
+- `0x301` 为 DLC=1、50 ms，首次 1 前的 0 禁止发车。上线后的 0、心跳超时、GO 后控制帧超时或 RES 急停触发模拟 VCU 锁存；RES 急停不受上线条件限制。
+- 普通驾驶急停后 FSD 清零一次并停发控制，已开门的 CAN 接口发一次离线中位 `0x210`，持续发 `0x301=0`。模拟 VCU 立即请求满制动并每 0.1 s 维持；车辆模型执行，不能靠恢复心跳解锁。正常 FINISH 不走急停。
 
 ### 5.4 LiDAR 与 RViz
 
@@ -235,12 +229,9 @@ INS、KISS-ICP、EKF 和 localization_manager，由 bridge 发布真值 `/locali
 
 ### 5.5 时序与路径调试
 
-- 点云、ConeArray 必须保留采样时间；`cones_viz` 必须在采样时刻精确转换到 `map` 后发布，
-  禁止用零时间戳将历史检测套用到当前 TF。
-- ConeMapBuilder 只使用检测采样时刻 TF；暂时不可用时在 `pending_detection_timeout_sec`
-  内排队重试，默认不使用 latest TF。
-- 闭环冻结前会以现有 `merge_distance` 合并已收敛的重复轨迹；不要为了消除重复堆叠而扩大
-  在线半径，以免紧邻赛段的真实锥桶被合并。
+- 动态数据按 ROS 采样戳判断年龄，断流和持续故障按单调时钟判断。零戳、超前超过 50 ms、过期、重复和倒序样本不得续期。无 Header 的状态按本地接收计时。
+- 普通驾驶必需的位姿、速度、任务、许可流、路径、控制失效默认 0.5 s 锁存；GNSS 非 4 或受监控传感器断流默认 2 s，启动自检宽限 4 s。心跳、GO 后控制帧和车辆执行器输入各自独立监控 0.5 s。
+- 冻结几何可以复用，局部路径不得刷新旧时间戳掩盖失效。车辆外层 `dt=0.02 s` 仅启动时指定，每步默认积分 40 次、只发布一次里程计。
 - 路径调试同时观察 `/control/target_viz` 与 `/planning/driven_trajectory_viz`。
   前者是 MPC 处理的最终参考路径、预测与匹配点；后者来自定位估计且只做显示平滑。判断仿真车辆真实轨迹应对照
   `/sim/ground_truth`。
@@ -274,8 +265,9 @@ ros2 run tf2_tools view_frames
 
 最小闭环应具备 `vehicle_model`、`lidar_simulator`、`can_simulator`、`ins_simulator`、
 `kiss_icp_node`、`ekf_node`、`localization_manager`、`simulation_bridge` 与
-`map -> odom -> base_link -> lidar`。完整默认链再包含 `lidar_detection_node`、
-`cone_map_builder`、`boundary_detector_node`、`path_generator_node`、`controller_node`。
+`map -> odom -> base_link -> lidar`。完整默认链再包含 `track_truth_map_publisher`、
+`mission_manager`、`boundary_detector_node`、`path_generator_node`、`controller_node` 和 `wuta_logger`。
+用 `ros2 param get /mission_manager trackdrive_finish_laps` 核对实际完赛圈数。
 
 RViz Fixed Frame 设为 `map`。若 `Visible Cones` 报 transform 错误，检查
 `/odometry/filtered`、静态 `map -> odom`、EKF 的 `odom -> base_link` 和静态
@@ -323,14 +315,9 @@ RViz Fixed Frame 设为 `map`。若 `Visible Cones` 报 transform 错误，检�
 明确运行说明、config（若有参数）、测试和文档。若新增 topic/service/action，必须在合并前
 更新 [系统架构与接口](../explanation/ARCHITECTURE.md) 中的节点表和接口表。
 
-## 10. 后融合开发
+## 10. 独立感知包开发
 
-融合为专项模式：`./start_simulator.sh use_detection_fusion:=true --rviz`，可用
-`--skip-build`、`--lightweight`；默认 `use_detection_fusion=false`，轻量回归不传该参数。
-
-该模式启动 `simulated_stereo_detections`、`detection_fusion_node_cpp` 与
-`base_link -> sim_camera_left_optical_frame` 静态 TF；LiDAR 点云经过检测代码，
-不直接读取 YAML 作为 ConeMap，默认定位为 INS/EKF，融合输出 `/perception/fused/cones`。
+现有感知包保留供独立开发，整车启动入口不提供检测融合模式。
 
 新消息需先构建 wuta_msgs，再构建 camera_detection、lidar_detection、detection_fusion、
 cone_map_builder、boundary_detector 和 mission_manager，最后构建 simulator_bringup overlay。

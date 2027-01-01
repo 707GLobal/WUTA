@@ -7,11 +7,11 @@
 #
 # 优先级（高 -> 低）：命令行 name:=value > 本文件 > 模块 config/*.yaml > 节点代码默认值。
 # launch_arguments 只放启动编排项（启动哪些链路、RViz、启动间隔）。
-# 模块参数（channel/mission_mode/auto_start、track_file、manual_ready 等）统一放在
+# 模块参数（channel/mission_mode/auto_start、track_file 等）统一放在
 # modules 对应模块下；模块 config/*.yaml 只作为独立启动默认值。
 # 脚本合并 modules 后会派生 launch 需要的 can_device / mission_mode / track_file，
 # 不再需要在这些模块参数之外单独维护。
-# record_run_dir、map_save_path 由脚本按运行目录自动注入，无需在此配置。
+# record_run_dir 由脚本按运行目录自动注入，无需在此配置。
 
 # ==================== 构建选项 ====================
 build:
@@ -22,19 +22,14 @@ build:
 # ==================== 顶层 launch 参数 ====================
 launch_arguments:
   # ---------- FSD 与仿真模式 ----------
-  launch_fsd: true                  # 是否启动 FSD 感知-规划-控制链路
-  use_track_truth_map: true         # 用赛道 YAML 直接发布 ConeMap（FSAC 2027 真值注入）
-  use_simulated_cone_colors: false  # 只模拟相机颜色
-  use_detection_fusion: false       # 启用检测级后融合
+  launch_fsd: true                  # 启动任务机、真值地图、规划、控制与记录
+  use_track_truth_map: true         # 仅接受 true，赛道 YAML 是 ConeMap 唯一来源
 
   # ---------- 启动节奏 ----------
   startup_delay: 0.5            # s，节点分级启动间隔
 
   # ---------- 定位链路 ----------
-  launch_ins: true                          # 启动 INS 模拟
-  launch_localization: true                 # 启动 KISS-ICP + EKF + localization_manager
-  fuse_kiss_odometry: false                 # 是否把 KISS 增量速度送入 EKF
-  use_ground_truth_localization: false      # 真值定位调试（自动关闭 INS/EKF）
+  fuse_kiss_odometry: false     # 是否把净化后的 KISS 速度送入 EKF，始终启用 INS 与定位链
 
   # ---------- RViz 可视化 ----------
   launch_rviz: true
@@ -48,7 +43,8 @@ modules:
   vehicle_model:
     wheel_base: 1.614        # m，轴距
     max_steer_angle: 28.0    # deg，最大前轮转角
-    dt: 0.02                 # s，积分步长（50 Hz）
+    dt: 0.02                 # s，固定外层周期（50 Hz），内部子步最大 0.5 ms
+    actuation_timeout_sec: 0.5  # s，首次有效指令后执行器断流锁存满制动
     mass: 250.0              # kg，整车质量（含车手）
     iz: 300.0                # kg*m^2，横摆转动惯量
     lf: 0.807                # m，质心到前轴；与 controller.rear_length 对齐
@@ -61,8 +57,7 @@ modules:
     v_kin_thresh: 1.0        # m/s，低速运动学 / 高速动力学切换阈值
 
   # ---------- CAN 模拟 can_simulator ----------
-  # channel 同时决定 FSD can_interface 的 can.device；mission_mode 也传给 bridge
-  # 与 mission_manager，auto_start 是发车行为。它们统一在 CAN 模块下维护。
+  # channel 同时决定 FSD can_interface 的 can.device；赛项仅经 0x501 传给任务机。
   can_simulator:
     channel: vcan0                 # SocketCAN 接口
     mission_mode: trackdrive       # acceleration / trackdrive / skidpad 等
@@ -78,8 +73,8 @@ modules:
     go_gate.enabled: true          # 是否等待自检完成 + 新鲜 0x211 后再发 GO
     go_gate.wait_sec: 5.0          # s，自检完成后的额外等待
     go_gate.stale_sec: 1.0         # s，0x211 超时则暂不发送 GO
-    control_timeout_sec: 0.5       # s，0x210 超时后减速
-    heartbeat_timeout_sec: 0.5     # s，0x301 心跳超时后急停
+    control_timeout_sec: 0.5       # s，GO 后有效在线 0x210 超时锁存急停
+    heartbeat_timeout_sec: 0.5     # s，首次 0x301=1 后，收到 0 或心跳超时锁存急停
     steer.max_steer_angle: 28.0    # deg，0x210 转角满量程（与 controller 一致）
     res_command_topic: /sim/can_res_command     # GUI/测试注入 RES 命令
     actuation_topic: /sim/can_control_command   # 车辆模型消费的解码控制量
@@ -115,7 +110,7 @@ modules:
     show_track_labels: false                # 逐锥 ID/type 文字；关闭以降低 RViz CPU
     track_label_scale: 0.22                 # 文字缩放
     frame_id: "lidar"                       # 点云坐标系
-    use_start_pose_until_odom: true         # 未收到里程计时沿用赛道起点位姿
+    use_start_pose_until_odom: false        # 首帧有效真值前不发布扫描
     publish_rate_hz: 10.0                   # Hz，点云发布频率
     fov_deg: 360.0                          # deg，水平视场角
     min_range: 1.5                          # m，最小量程
@@ -136,35 +131,10 @@ modules:
     lidar_offset_y: 0.0                     # m，相对车体 Y 偏移
     lidar_offset_z: 1.0                     # m，相对车体 Z 偏移
 
-  # ---------- 状态桥接 simulation_bridge ----------
-  # 真值定位、map_frame、mission_mode_cmd 由顶层 launch 按模式派生注入。
+  # ---------- 真值计时与延迟观测 simulation_bridge ----------
   simulation_bridge:
     ground_truth_topic: /sim/ground_truth   # 车辆真值里程计
-    base_frame: base_link                   # 车体坐标系
-    publish_start_command: false            # 不发竞争 start 指令
-    publish_mission_mode_cmd: false         # 不发竞争任务模式指令
-    publish_emergency: false                # 不发竞争急停指令
-    manual_ready: false                     # RViz 点击 Publish Point 后才置就绪
     timing_min_lap_duration: 1.0            # s，单圈最短计时，过滤误触发
-
-  # ---------- 模拟相机检测 simulated_stereo_detections ----------
-  simulated_stereo_detections:
-    publish_rate_hz: 20.0               # Hz，检测发布频率
-    max_range: 20.0                     # m，最大检测距离
-    seed: 7                             # 随机种子
-    depth_dropout_probability: 0.05     # 深度丢弃概率
-    color_error_probability: 0.0        # 颜色错误概率
-
-  # ---------- 模拟锥桶颜色 simulated_cone_colorizer ----------
-  simulated_cone_colorizer:
-    input_topic: /perception/lidar/cones_raw        # 检测输入
-    output_topic: /perception/lidar/cones           # 上色后输出
-    ground_truth_topic: /sim/ground_truth           # 位姿匹配用的真值
-    max_match_distance: 1.0     # m，锥桶与真值最大匹配距离
-    max_pose_age_sec: 0.2       # s，真值位姿最大允许时延
-    lidar_offset_x: 0.0         # m，雷达相对车体 X 偏移
-    lidar_offset_y: 0.0         # m，雷达相对车体 Y 偏移
-    pose_history_size: 400      # 位姿历史缓存长度
 
   # ---------- 真值建图 track_truth_map_publisher ----------
   track_truth_map_publisher:

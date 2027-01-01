@@ -66,6 +66,14 @@ set_launch_arg() {
   fi
 
   local name="${argument%%:=*}"
+  local value="${argument#*:=}"
+  case "${name}" in
+    use_track_truth_map) [[ "${value}" == true ]] || { echo 'use_track_truth_map must be true.' >&2; exit 2; } ;;
+    launch_fsd|launch_rviz|fuse_kiss_odometry)
+      [[ "${value}" == true || "${value}" == false ]] || { echo "${name} must be true or false." >&2; exit 2; } ;;
+    startup_delay|rviz_config|track_file|record_run_dir|can_device|mission_mode|vehicle_config|can_config|ins_config|lidar_config|bringup_config) ;;
+    *) echo "Unsupported simulator launch argument: ${name}" >&2; exit 2 ;;
+  esac
   local index
   for index in "${!LAUNCH_ARGS[@]}"; do
     if [[ "${LAUNCH_ARGS[index]}" == "${name}:="* ]]; then
@@ -98,7 +106,6 @@ module_override_key() {
     mission_mode) printf 'can_simulator.mission_mode' ;;
     auto_start)   printf 'can_simulator.auto_start' ;;
     track_file)   printf 'lidar_simulator.track_file' ;;
-    manual_ready) printf 'simulation_bridge.manual_ready' ;;
     *)            printf '' ;;
   esac
 }
@@ -274,89 +281,88 @@ for key in "${!MODULE_OVERRIDES[@]}"; do
   MODULE_OVERRIDE_ARGS+=("${key}=${MODULE_OVERRIDES[$key]}")
 done
 
-RESOLVED_MODULES="$(python3 - "${CONFIG_FILE}" "${SIM_WS}" \
-  ${MODULE_OVERRIDE_ARGS[@]+"${MODULE_OVERRIDE_ARGS[@]}"} <<'PY'
-import os
+# Validate against source defaults before stopping processes or building. Use the
+# same resolved values for launch selectors and the run's parameter snapshots.
+RESOLVED_MODULES="$(python3 - "${CONFIG_FILE}" "${SIM_WS}" "$(get_launch_arg_value startup_delay 0.5)" \
+  "${MODULE_OVERRIDE_ARGS[@]}" <<'PY'
+import json
+import math
+from pathlib import Path
 import shlex
 import sys
 
 import yaml
 
-config_path, sim_ws, *override_args = sys.argv[1:]
+config_path, sim_ws, delay, *override_args = sys.argv[1:]
+if not math.isfinite(float(delay)) or float(delay) < 0:
+    raise ValueError("startup_delay must be finite and non-negative")
 with open(config_path, encoding="utf-8") as stream:
-    config = yaml.safe_load(stream) or {}
-modules = config.get("modules") or {}
-
-base_paths = {
-    "can_simulator": [
-        "install/can_simulator/share/can_simulator/config/can_simulator.yaml",
-        "can_simulator/src/can_simulator/config/can_simulator.yaml",
-    ],
-    "lidar_simulator": [
-        "install/lidar_sim/share/lidar_sim/config/lidar_simulator.yaml",
-        "perception_simulation/config/lidar_simulator.yaml",
-    ],
-    "simulation_bridge": [
-        "install/simulator_bringup/share/simulator_bringup/config/simulator_nodes.yaml",
-        "simulator_bringup/config/simulator_nodes.yaml",
-    ],
+    overrides = yaml.safe_load(stream).get("modules") or {}
+groups = {
+    "vehicle_model": "vehicle_model/src/vehicle_model/config/vehicle_model.yaml",
+    "can_simulator": "can_simulator/src/can_simulator/config/can_simulator.yaml",
+    "ins_simulator": "ins_simulator/config/ins_simulator.yaml",
+    "lidar_simulator": "perception_simulation/config/lidar_simulator.yaml",
+    "simulator_nodes": "simulator_bringup/config/simulator_nodes.yaml",
 }
 
 
-def base_params(module, node):
-    for rel in base_paths.get(module, []):
-        path = os.path.join(sim_ws, rel)
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8") as stream:
-                data = yaml.safe_load(stream) or {}
-            return (data.get(node) or {}).get("ros__parameters") or {}
-    return {}
+def flatten(mapping, prefix=""):
+    flat = {}
+    for key, value in mapping.items():
+        name = prefix + key
+        if isinstance(value, dict):
+            flat.update(flatten(value, name + "."))
+        else:
+            flat[name] = value
+    return flat
 
 
-def coerce(default, raw):
-    if isinstance(default, bool):
-        return str(raw).strip().lower() in {"1", "true", "yes", "on"}
-    if isinstance(default, int) and not isinstance(default, bool):
-        return int(raw)
-    if isinstance(default, float):
-        return float(raw)
-    return str(raw)
-
-
-overrides = {}
+params = {}
+snapshots = {}
+for group, path in groups.items():
+    with (Path(sim_ws) / path).open(encoding="utf-8") as stream:
+        defaults = yaml.safe_load(stream)
+    nodes = ["simulation_bridge", "track_truth_map_publisher"] if group == "simulator_nodes" else [group]
+    snapshots[group] = {}
+    for node in nodes:
+        values = flatten(defaults[node]["ros__parameters"])
+        updates = flatten(overrides.get(node, {}))
+        unknown = updates.keys() - values.keys()
+        if unknown:
+            raise ValueError(f"{node}: unknown module keys {sorted(unknown)}")
+        values.update(updates)
+        params[node] = values
+        snapshots[group][node] = {"ros__parameters": values}
+unknown = overrides.keys() - params.keys()
+if unknown:
+    raise ValueError(f"unknown module sections: {sorted(unknown)}")
 for item in override_args:
     key, _, value = item.partition("=")
-    overrides[key] = value
-
-
-def resolve(module, node, key, fallback):
-    default = base_params(module, node).get(key, fallback)
-    value = (modules.get(node) or {}).get(key, default)
-    override_key = f"{module}.{key}"
-    if override_key in overrides:
-        value = coerce(default, overrides[override_key])
-    return value
-
-
-channel = resolve("can_simulator", "can_simulator", "channel", "vcan0")
-mission = resolve("can_simulator", "can_simulator", "mission_mode", "trackdrive")
-track = resolve("lidar_simulator", "lidar_simulator", "track_file", "trackdrive")
-manual = resolve("simulation_bridge", "simulation_bridge", "manual_ready", False)
-print(f"RESOLVED_CAN_CHANNEL={shlex.quote(str(channel))}")
-print(f"RESOLVED_MISSION_MODE={shlex.quote(str(mission))}")
-print(f"RESOLVED_TRACK_FILE={shlex.quote(str(track))}")
-print(
-    "RESOLVED_MANUAL_READY="
-    + shlex.quote("true" if manual else "false")
-)
+    node, param = key.split(".", 1)
+    if param == "auto_start":
+        if value.lower() not in ("true", "false"):
+            raise ValueError("auto_start must be true or false")
+        value = value.lower() == "true"
+    params[node][param] = value
+can = params["can_simulator"]
+if can["mission_mode"] not in ("acceleration", "skidpad", "trackdrive"):
+    raise ValueError(f"Unsupported mission_mode: {can['mission_mode']}")
+if not isinstance(can["auto_start"], bool):
+    raise ValueError("auto_start must be true or false")
+if overrides.get("lidar_simulator", {}).get("use_start_pose_until_odom", False) is not False:
+    raise ValueError("use_start_pose_until_odom must be false")
+params["lidar_simulator"]["use_start_pose_until_odom"] = False
+print(f"CAN_DEVICE={shlex.quote(can['channel'])}")
+print(f"MISSION_MODE={shlex.quote(can['mission_mode'])}")
+print(f"TRACK_ARG={shlex.quote(params['lidar_simulator']['track_file'])}")
+print(f"MODULE_SNAPSHOTS={shlex.quote(json.dumps(snapshots))}")
 PY
 )" || {
   echo "Unable to resolve module parameters from ${CONFIG_FILE}" >&2
   exit 1
 }
 eval "${RESOLVED_MODULES}"
-CAN_DEVICE="${RESOLVED_CAN_CHANNEL}"
-TRACK_ARG="${RESOLVED_TRACK_FILE}"
 
 if [[ ! -f "/opt/ros/${ROS_DISTRO:-humble}/setup.bash" ]]; then
   echo "ROS 2 setup file not found for ROS_DISTRO=${ROS_DISTRO:-humble}." >&2
@@ -396,6 +402,9 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
     SIM_BUILD_ARGS+=(--parallel-workers 1)
   fi
   (
+    set +u
+    source "${FSD_WS}/install/setup.bash"
+    set -u
     cd "${SIM_WS}"
     colcon build \
       --base-paths . \
@@ -431,15 +440,6 @@ if ! ip link show "${CAN_DEVICE}" >/dev/null 2>&1; then
   exit 1
 fi
 
-MISSION_MODE="${RESOLVED_MISSION_MODE}"
-case "${MISSION_MODE}" in
-  acceleration|skidpad|trackdrive) ;;
-  *)
-    echo "Unsupported mission_mode '${MISSION_MODE}', falling back to trackdrive." >&2
-    MISSION_MODE="trackdrive"
-    MODULE_OVERRIDES["can_simulator.mission_mode"]="trackdrive"
-    ;;
-esac
 RUN_MODE="${MISSION_MODE}"
 
 RUN_ID="$(date +%Y%m%d_%H%M%S)"
@@ -448,9 +448,7 @@ RUN_DIR="${ROOT_DIR}/wuta_logs/simulation/${RUN_MODE}/${RUN_ID}"
 mkdir -p \
   "${RUN_DIR}/log" \
   "${RUN_DIR}/configs/sim" \
-  "${RUN_DIR}/configs/fsd/perception" \
   "${RUN_DIR}/configs/fsd/localization" \
-  "${RUN_DIR}/configs/fsd/mapping" \
   "${RUN_DIR}/configs/fsd/planning" \
   "${RUN_DIR}/configs/fsd/control" \
   "${RUN_DIR}/configs/fsd/system" \
@@ -504,136 +502,20 @@ cp -f "${TRACK_SRC}" "${RUN_DIR}/configs/sim/track.yaml"
 set_launch_arg "track_file:=${RUN_DIR}/configs/sim/track.yaml"
 
 set_launch_arg "record_run_dir:=${RUN_DIR}"
-set_launch_arg "map_save_path:=${RUN_DIR}/map/cone_map.yaml"
 set_launch_arg "can_device:=${CAN_DEVICE}"
 set_launch_arg "mission_mode:=${MISSION_MODE}"
 
-# Merge config/simulator_defaults.yaml "modules" overrides into each module's
-# default YAML.  The generated files are passed to simulator.launch.py, which
-# applies derived selectors (track/can/mission) after the module defaults.
-MODULE_OVERRIDE_ARGS=()
-for key in "${!MODULE_OVERRIDES[@]}"; do
-  MODULE_OVERRIDE_ARGS+=("${key}=${MODULE_OVERRIDES[$key]}")
-done
-python3 - "${CONFIG_FILE}" "${SIM_WS}" "${RUN_DIR}" \
-  ${MODULE_OVERRIDE_ARGS[@]+"${MODULE_OVERRIDE_ARGS[@]}"} <<'PY'
-import os
+python3 - "${RUN_DIR}/configs/sim" "${MODULE_SNAPSHOTS}" <<'PY'
+import json
+from pathlib import Path
 import sys
 
 import yaml
 
-config_path, sim_ws, run_dir, *override_args = sys.argv[1:]
-with open(config_path, encoding="utf-8") as stream:
-    config = yaml.safe_load(stream) or {}
-overrides = config.get("modules") or {}
-if not isinstance(overrides, dict):
-    raise ValueError("modules must be a mapping")
-
-cli_overrides = {}
-for item in override_args:
-    key, _, value = item.partition("=")
-    module, _, param = key.partition(".")
-    cli_overrides.setdefault(module, {})[param] = value
-
-
-def coerce(reference, raw):
-    if isinstance(reference, bool):
-        return str(raw).strip().lower() in {"1", "true", "yes", "on"}
-    if isinstance(reference, int) and not isinstance(reference, bool):
-        return int(raw)
-    if isinstance(reference, float):
-        return float(raw)
-    return str(raw)
-
-
-def flatten(mapping, prefix=""):
-    flat = {}
-    for key, value in (mapping or {}).items():
-        name = f"{prefix}{key}" if not prefix else f"{prefix}.{key}"
-        if isinstance(value, dict):
-            flat.update(flatten(value, name))
-        else:
-            flat[name] = value
-    return flat
-
-
-# output file -> (node names in that file, candidate base paths under SIM_WS)
-groups = {
-    "params_vehicle_model.yaml": (
-        ["vehicle_model"],
-        [
-            "install/vehicle_model/share/vehicle_model/config/vehicle_model.yaml",
-            "vehicle_model/src/vehicle_model/config/vehicle_model.yaml",
-        ],
-    ),
-    "params_can_simulator.yaml": (
-        ["can_simulator"],
-        [
-            "install/can_simulator/share/can_simulator/config/can_simulator.yaml",
-            "can_simulator/src/can_simulator/config/can_simulator.yaml",
-        ],
-    ),
-    "params_ins_simulator.yaml": (
-        ["ins_simulator"],
-        [
-            "install/ins_simulator/share/ins_simulator/config/ins_simulator.yaml",
-            "ins_simulator/config/ins_simulator.yaml",
-        ],
-    ),
-    "params_lidar_simulator.yaml": (
-        ["lidar_simulator"],
-        [
-            "install/lidar_sim/share/lidar_sim/config/lidar_simulator.yaml",
-            "perception_simulation/config/lidar_simulator.yaml",
-        ],
-    ),
-    "params_simulator_nodes.yaml": (
-        [
-            "simulation_bridge",
-            "simulated_stereo_detections",
-            "simulated_cone_colorizer",
-            "track_truth_map_publisher",
-        ],
-        [
-            "install/simulator_bringup/share/simulator_bringup/config/simulator_nodes.yaml",
-            "simulator_bringup/config/simulator_nodes.yaml",
-        ],
-    ),
-}
-
-known_nodes = {node for nodes, _ in groups.values() for node in nodes}
-unknown_nodes = sorted(set(overrides) - known_nodes)
-if unknown_nodes:
-    raise ValueError(f"unknown module sections: {unknown_nodes}")
-
-for output_name, (nodes, candidates) in groups.items():
-    base_path = next(
-        (
-            os.path.join(sim_ws, candidate)
-            for candidate in candidates
-            if os.path.isfile(os.path.join(sim_ws, candidate))
-        ),
-        None,
-    )
-    if base_path is None:
-        raise ValueError(f"module config not found for {output_name}")
-    with open(base_path, encoding="utf-8") as stream:
-        base = yaml.safe_load(stream) or {}
-    for node in nodes:
-        node_section = base.setdefault(node, {})
-        params = node_section.setdefault("ros__parameters", {})
-        base_params = flatten(params)
-        node_overrides = flatten(overrides.get(node, {}))
-        for key, raw in cli_overrides.get(node, {}).items():
-            reference = base_params.get(key, node_overrides.get(key))
-            node_overrides[key] = coerce(reference, raw)
-        unknown_keys = sorted(set(node_overrides) - set(base_params))
-        if unknown_keys:
-            raise ValueError(f"{node}: unknown module keys {unknown_keys}")
-        params.update(node_overrides)
-    output_path = os.path.join(run_dir, "configs", "sim", output_name)
-    with open(output_path, "w", encoding="utf-8") as stream:
-        yaml.safe_dump(base, stream, sort_keys=False, allow_unicode=True)
+for group, nodes in json.loads(sys.argv[2]).items():
+    path = Path(sys.argv[1]) / f"params_{group}.yaml"
+    with path.open("w", encoding="utf-8") as stream:
+        yaml.safe_dump(nodes, stream, sort_keys=False, allow_unicode=True)
 PY
 
 set_launch_arg "vehicle_config:=${RUN_DIR}/configs/sim/params_vehicle_model.yaml"
@@ -647,12 +529,9 @@ fi
 
 # Best-effort parameter snapshots from the installed share directories.
 for spec in \
-  "perception:lidar_detection" \
-  "perception:detection_fusion" \
   "localization:localization_manager" \
   "localization:kiss_icp_wrapper" \
   "localization:robot_localization" \
-  "mapping:cone_map_builder" \
   "planning:boundary_detector" \
   "planning:path_generator" \
   "control:controller" \
@@ -735,9 +614,7 @@ link_node_logs() {
       fi
       dest=""
       case "${node}" in
-        lidar_detection_node|detection_fusion_node) dest="${RUN_DIR}/fsd_modules/perception" ;;
         kiss_icp_node|kiss_odom_sanitizer_node|ekf_node|localization_manager) dest="${RUN_DIR}/fsd_modules/localization" ;;
-        cone_map_builder) dest="${RUN_DIR}/fsd_modules/mapping" ;;
         boundary_detector_node|path_generator_node) dest="${RUN_DIR}/fsd_modules/planning" ;;
         controller_node) dest="${RUN_DIR}/fsd_modules/control" ;;
         mission_manager_node|can_interface_node) dest="${RUN_DIR}/fsd_modules/system" ;;
@@ -840,18 +717,16 @@ trap cleanup EXIT INT TERM
 if [[ "${SMOKE}" -eq 1 ]]; then
   echo "Smoke check: waiting ${SMOKE_SECS}s for nodes to become ready..."
   sleep "${SMOKE_SECS}"
-  SMOKE_TOPIC="/perception/lidar/cones"
-  if [[ "$(get_launch_arg_value use_track_truth_map false)" == "true" ]]; then
-    SMOKE_TOPIC="/mapping/cone_map"
-  elif [[ "$(get_launch_arg_value use_detection_fusion false)" == "true" ]]; then
-    SMOKE_TOPIC="/perception/fused/cones"
+  SMOKE_TOPICS=(/sim/ground_truth /chcnav/odometry /hesai/pandar /localization/pose)
+  if [[ "$(get_launch_arg_value launch_fsd true)" == true ]]; then
+    SMOKE_TOPICS+=(/system/mission_state /mapping/cone_map /control/command)
   fi
   SMOKE_OK=1
   if ! kill -0 "${LAUNCH_PID}" 2>/dev/null; then
     echo "Smoke check failed: launch process exited early." >&2
     SMOKE_OK=0
   fi
-  for topic in /localization/pose "${SMOKE_TOPIC}" /control/command; do
+  for topic in "${SMOKE_TOPICS[@]}"; do
     if [[ "${SMOKE_OK}" -eq 1 ]] &&
        ! timeout -k 3 15 ros2 topic echo --once --no-daemon --spin-time 3 "${topic}" >/dev/null 2>&1; then
       echo "Smoke check failed: no message on ${topic}." >&2

@@ -9,7 +9,7 @@
 ![Python](https://img.shields.io/badge/Python-3.10-green)
 ![C++](https://img.shields.io/badge/C%2B%2B-17-blue)
 
-WUTA 是一套面向 FSAC 方程式赛车的 ROS 2 自动驾驶仿真系统：主仓库负责统一启动与编排，FSD 算法栈（C++）与各模拟器（Python）以 Git submodule 组合，提供感知—定位—建图—规划—控制的完整闭环仿真，支持命令行与图形界面两种启动方式。
+WUTA 是一套面向 FSAC 方程式赛车的 ROS 2 自动驾驶仿真系统：主仓库负责统一启动与编排，FSD 算法栈（C++）与各模拟器（Python）以 Git submodule 组合，使用赛道真值地图验证定位、规划、控制与车辆响应，不评测锥桶感知和在线建图，支持命令行与图形界面两种启动方式。
 
 ## 系统架构
 
@@ -45,10 +45,10 @@ WUTA/
 1. `vehicle_model` 先启动，订阅 `/sim/can_control_command`（CAN 解码后的控制指令），发布 `/sim/ground_truth`。
 2. `lidar_sim` 在 ground truth 源就绪后启动，从赛道 YAML 生成 `/hesai/pandar` 点云。
 3. `can_simulator`、`lidar_sim` 与 `ins_simulator` 默认启动；INS 发布 `/chcnav/odometry`、`/chcnav/velocity` 和 `/chcnav/gnss_status`。
-4. 默认定位链：INS → KISS-ICP（`/kiss/odometry`）→ EKF → localization\_manager，最终发布 `/localization/pose` 与动态 `odom -> base_link` TF。
-5. 启用 `launch_fsd` 时，WUTA-FSD 按数据流顺序启动：`lidar_detection` → `cone_map_builder` → `boundary_detector` → `mission_manager` → `path_generator` → `controller`。
+4. 定位始终走 INS → EKF → `localization_manager`。KISS-ICP 增量速度融合可选。EKF 发布动态 `odom -> base_link`，定位管理器发布 `/localization/pose` 和正式圈次。
+5. `launch_fsd=true` 时，`track_truth_map_publisher` 从赛道生成唯一的蓝左黄右锥桶地图，供边界检测和规划使用，任务机、控制器与记录节点同步参与闭环。顶层只接受 `use_track_truth_map=true`。
 
-`simulation_bridge` 负责就绪状态、计时与延迟；出发/模式/急停由 `can_interface` 从 `0x1E4`/`0x501` 报文解析。`mission_manager` 是 `/system/mission_state` 的唯一发布者。真值 pose/TF 仅在 `use_ground_truth_localization:=true` 时由 bridge 发布。完整话题、消息与 QoS 定义见 [docs/explanation/ARCHITECTURE.md](docs/explanation/ARCHITECTURE.md)。
+`simulation_bridge` 负责真值计时、圈次对照与延迟观测；出发/模式/急停由 `can_interface` 从 `0x1E4`/`0x501` 报文解析。`mission_manager` 发布任务状态与急停通知。普通驾驶急停时 FSD 一次清零、停发控制并持续发 `0x301=0`，由模拟 VCU 请求车辆满制动。完整话题、消息与 QoS 定义见 [docs/explanation/ARCHITECTURE.md](docs/explanation/ARCHITECTURE.md)。
 
 ## 依赖与环境
 
@@ -164,11 +164,8 @@ python3 -m wuta_gui
 # 只启动模拟器，不启动 FSD 算法链
 ./start_simulator.sh --skip-build launch_fsd:=false
 
-# 真值定位调试：自动关闭 INS、KISS-ICP、EKF，由 bridge 发布真值定位
-./start_simulator.sh --skip-build use_ground_truth_localization:=true
-
-# 双目模拟 / LiDAR 后融合（可选）
-./start_simulator.sh --rviz use_detection_fusion:=true
+# 保持 INS 定位，同时融合 KISS 增量速度
+./start_simulator.sh --skip-build fuse_kiss_odometry:=true
 
 # 10 秒无头冒烟自检
 ./start_simulator.sh --skip-build --smoke
@@ -200,7 +197,6 @@ ros2 launch simulator_bringup simulator.launch.py launch_rviz:=true
 
 | Display | Topic |
 | --- | --- |
-| Perception Cones | `/perception/lidar/cones_viz` |
 | Cone Map | `/mapping/cone_map_viz` |
 | Centerline | `/planning/centerline_viz` |
 | MPC Target | `/control/target_viz` |
@@ -228,7 +224,7 @@ wuta_logs/
     │                           #   C++ 节点：<可执行名>_<pid>_<时间戳>.log
     ├── can/                    # CAN 报文日志（vcu2fsd / fsd2vcu）
     ├── trajectory/             # planned.csv（规划轨迹）、driven.csv（实际行驶）
-    └── map/cone_map.yaml       # 建图输出（仅在闭环完成时保存）
+    └── map/                    # 预留；真值模式不生成在线建图文件
 ```
 
 ## 文档索引

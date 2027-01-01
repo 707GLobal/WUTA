@@ -1,28 +1,13 @@
 # simulator.launch.py 启动的辅助节点参数。
 # 每个 Node 按节点名选择对应段。
 # 本文件是独立启动默认值；系统启动由 config/simulator_defaults.yaml 的 modules 段覆盖。
-# 以下派生项由顶层 launch 直接注入：
-#   - 三个辅助节点的 track_file（所选赛道 YAML）
-#   - simulation_bridge 的 publish_truth_localization、map_frame、mission_mode_cmd
+# 顶层只向真值地图节点注入 track_file；模拟相机与上色配置仅供独立调试。
 # 完成圈数由 FSD mission_manager.yaml 决定；bridge 只统计真值圈次用于对照。
 
 # ==================== 状态桥接（simulation_bridge） ====================
 simulation_bridge:
   ros__parameters:
-    # ---------- 话题与坐标系 ----------
     ground_truth_topic: /sim/ground_truth   # 车辆真值里程计
-    base_frame: base_link                   # 车体坐标系
-
-    # ---------- 指令发布开关 ----------
-    # start/任务模式/急停均由 mission_manager 发布，bridge 不再发竞争指令。
-    publish_start_command: false
-    publish_mission_mode_cmd: false
-    publish_emergency: false
-
-    # ---------- 手动就绪调试 ----------
-    manual_ready: false             # RViz 点击 Publish Point 后才置就绪
-
-    # ---------- 计时 ----------
     timing_min_lap_duration: 1.0    # s，单圈最短计时，过滤误触发
 
 # ==================== 模拟相机检测（simulated_stereo_detections） ====================

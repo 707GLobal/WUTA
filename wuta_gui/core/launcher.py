@@ -133,16 +133,12 @@ class Launcher(QObject):
                 track_val = Path(track_val).stem
             args.append(f"track_file:={track_val}")
         
-        # 定位模式
-        localization = params.get('localization_mode', 'ekf')
-        args.append(f"use_ground_truth_localization:={'true' if localization == 'truth' else 'false'}")
-        
         # 布尔选项
         bool_params = {
             'launch_rviz': 'launch_rviz',
             'auto_start': 'auto_start',
-            'launch_ins': 'launch_ins',
-            'launch_localization': 'launch_localization',
+            'launch_fsd': 'launch_fsd',
+            'fuse_kiss_odometry': 'fuse_kiss_odometry',
         }
         
         for param_key, launch_key in bool_params.items():
