@@ -47,14 +47,27 @@ modules:
     actuation_timeout_sec: 0.5  # s，首次有效指令后执行器断流锁存满制动
     mass: 250.0              # kg，整车质量（含车手）
     iz: 300.0                # kg*m^2，横摆转动惯量
-    lf: 0.807                # m，质心到前轴；与 controller.rear_length 对齐
+    lf: 0.807                # m，质心到前轴，暂按静态配重 50:50
     cf: 200000.0             # N/rad，前轴侧偏刚度
     cr: 200000.0             # N/rad，后轴侧偏刚度
     friction_coeff: 1.2      # 轮胎附着系数 μ
     tau_steer: 0.1           # s，转向执行器一阶时间常数
-    max_accel: 9.0           # m/s^2，最大加速度
-    max_decel: 10.0           # m/s^2，最大减速度
-    v_kin_thresh: 1.0        # m/s，低速运动学 / 高速动力学切换阈值
+    # 以下为仿真工程估计，非实车标定；力上限按原 250 kg × 9/10 m/s² 换算。
+    peak_drive_force: 2250.0  # N，轮端总牵引力请求上限
+    peak_brake_force: 2500.0  # N，轮端总制动力请求上限
+    peak_power: 40000.0       # W，轮端功率上限
+    cg_height: 0.30           # m，质心高度
+    drive_front_fraction: 0.0 # 前轴驱动比例，暂按后驱
+    brake_front_fraction: 0.65 # 前轴制动比例
+    lateral_mu_ratio: 1.0    # 横向/纵向附着系数比
+    tau_drive: 0.08          # s，驱动响应
+    tau_brake: 0.06          # s，制动建压
+    tau_release: 0.04        # s，制动释放
+    max_steer_rate: 250.0    # deg/s，前轮物理速率
+    steer_delay: 0.0         # s，额外转向纯延迟，未标定时关闭
+    drag_area: 0.8           # m²，CdA
+    rolling_coeff: 0.015     # 滚动阻力系数
+    v_kin_thresh: 1.0        # m/s，低速侧偏角正则化速度
 
   # ---------- CAN 模拟 can_simulator ----------
   # channel 同时决定 FSD can_interface 的 can.device；赛项仅经 0x501 传给任务机。
